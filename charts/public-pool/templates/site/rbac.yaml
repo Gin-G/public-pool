@@ -1,0 +1,204 @@
+{{- /*
+Site agent RBAC: least privilege (public-pool-src/docs/security/threat-model.md T-12).
+
+Cluster-wide the agent may only:
+  - create/delete namespaces (limited to namespaces.sessionPrefix by the
+    admission policy in admission-policy.yaml),
+  - create RoleBindings and bind exactly one ClusterRole, the session role
+    (also limited by the admission policy to session namespaces),
+  - read StorageClasses, IngressClasses, and its own CRDs.
+Pods, Services, PVCs, quotas, and NetworkPolicies are granted ONLY inside
+session namespaces, by a RoleBinding to the session role that the agent
+creates there. The session role is never bound cluster-wide, and the
+admission fence (admission-policy.yaml) judges every object it creates there
+(ADR-0028 §2).
+
+The preflight ServiceAccount gets exactly the agent's rights, so PF-RBAC run
+in cluster tests the real thing. engine/agent/preflight EnginePermissions and
+product/checks Extensions list the same rules; keep them in sync.
+TODO: tenancy=capsule variant (Tenant objects instead of Namespaces).
+*/ -}}
+{{- if include "public-pool.isSite" . }}
+{{- $sys := include "public-pool.systemNamespace" . }}
+{{- $agent := include "public-pool.agentServiceAccount" . }}
+{{- $preflight := include "public-pool.preflightServiceAccount" . }}
+{{- $session := include "public-pool.sessionClusterRole" . }}
+{{- $ref := .Values.publicPool.identityMapping.static.ref }}
+{{- $cred := include "public-pool.credentialSecret" . }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $agent }}
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agent
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $agent }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [create, delete, get, list, watch]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings]
+    verbs: [create]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    verbs: [bind]
+    resourceNames: [{{ $session }}]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses]
+    verbs: [get, list]
+  {{- if .Values.engine.site.capacity.reportNodes }}
+  # Read-only: the agent reports what the site's nodes can hold (allocatable
+  # CPU, memory, GPUs) to the hub's console (ADR-0022). Off with
+  # engine.site.capacity.reportNodes=false.
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list]
+  {{- end }}
+  - apiGroups: [networking.k8s.io]
+    resources: [ingressclasses]
+    verbs: [get, list]
+  - apiGroups: [apiextensions.k8s.io]
+    resources: [customresourcedefinitions]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $agent }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $agent }}
+subjects:
+  - { kind: ServiceAccount, name: {{ $agent }}, namespace: {{ $sys }} }
+  - { kind: ServiceAccount, name: {{ $preflight }}, namespace: {{ $sys }} }
+---
+# Bound by the agent inside each session namespace it creates. Never bound cluster-wide.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $session }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [create, delete, get, list, watch]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [create, delete, get]
+  # Preflight's test claim only; the admission fence refuses any other.
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [create, delete, get]
+  - apiGroups: [""]
+    resources: [resourcequotas]
+    verbs: [create, get]
+  # update: site network changes reach existing namespaces (ADR-0023). No
+  # delete: a session's policy goes only with its namespace (ADR-0028 §2).
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [create, get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $agent }}
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [engine.public-pool.io]
+    resources: [siteoffers]
+    verbs: [get, create, update]
+  - apiGroups: [engine.public-pool.io]
+    resources: [siteoffers/status]
+    verbs: [update]
+  - apiGroups: [engine.public-pool.io]
+    resources: [workorders]
+    verbs: [get, list, watch, create, update]
+  - apiGroups: [public-pool.io]
+    resources: [sessions]
+    verbs: [get]
+  - apiGroups: [public-pool.io]
+    resources: [sessions/status]
+    verbs: [update]
+  {{- if eq .Values.publicPool.identityMapping.provider "allocate" }}
+  # Identity provider "allocate": the uids it has handed out.
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, update]
+    resourceNames: [{{ include "public-pool.identityAllocations" . }}]
+  # RBAC can't limit create by name; admission-policy.yaml allows only that name.
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create]
+  {{- else if $ref.name }}
+  - apiGroups: [""]
+    resources: [{{ if eq $ref.kind "Secret" }}secrets{{ else }}configmaps{{ end }}]
+    verbs: [get]
+    resourceNames: [{{ $ref.name }}]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $agent }}
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $agent }}
+subjects:
+  - { kind: ServiceAccount, name: {{ $agent }}, namespace: {{ $sys }} }
+  - { kind: ServiceAccount, name: {{ $preflight }}, namespace: {{ $sys }} }
+---
+# The agent's own credential: its key and enrollment state
+# (engine/agent/enroll). The agent only, not the preflight identity.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $agent }}-credential
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, update]
+    resourceNames: [{{ $cred }}{{ if include "public-pool.localJoin" . }}, {{ include "public-pool.localSiteSecret" . }}{{ end }}]
+  # RBAC can't limit create by name; admission-policy.yaml allows only these names.
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $agent }}-credential
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $agent }}-credential
+subjects:
+  - { kind: ServiceAccount, name: {{ $agent }}, namespace: {{ $sys }} }
+{{- end }}

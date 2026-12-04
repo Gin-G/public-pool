@@ -1,0 +1,220 @@
+{{- /*
+Hub engine API (Go, image: images.hub): enrollment and the hub console
+today; registry, placement, work orders, and tunnel later (ADR-0001/2/3/6).
+
+Listeners (ADR-0012): public (console, session hosts), agent (enrollment,
+offers, work orders, tunnel), internal (health and the internal API for the
+product services; never routed by the Ingress), metrics (Prometheus, :9090,
+apart from the internal API, ADR-0028 §5). Secrets (database URI, OIDC client,
+SMTP login) are mounted as files, never environment variables (ADR-0028 §6). The hub's
+Kubernetes API rights: TokenReview (system:auth-delegator), to check the
+product services' ServiceAccount tokens (ADR-0016); with
+platform.dns.externalDNS.sessionRecords, DNSEndpoints in its own namespace,
+fenced to its sites' records (hub/dns-records.yaml, ADR-0029 §6).
+Work orders are signed with the hub's key in OpenBao (ADR-0023); the hub signs
+in to OpenBao with a projected ServiceAccount token (audience openbao.tokenAudience).
+TODO: PodDisruptionBudget when engine.hub.replicas > 1.
+*/ -}}
+{{- if include "public-pool.isHub" . }}
+{{- $v := .Values }}
+{{- $name := include "public-pool.hubName" . }}
+{{- $sys := include "public-pool.systemNamespace" . }}
+{{- $cfg := dict
+  "role" $v.role
+  "namespaces" (dict "system" $sys)
+  "engine" (dict
+    "hub" (dict "publicURL" $v.engine.hub.publicURL "bootstrapOperators" $v.engine.hub.bootstrapOperators "templates" $v.engine.hub.templates "signIn" $v.engine.hub.signIn "freshLogin" $v.engine.hub.freshLogin "displayName" $v.engine.hub.displayName "email" (dict "enabled" $v.engine.hub.email.enabled "from" $v.engine.hub.email.from "smtp" $v.engine.hub.email.smtp) "enrollment" $v.engine.hub.enrollment "sessionTimeouts" $v.engine.hub.sessionTimeouts))
+  "runtime" (dict
+    "agentURL" (printf "https://%s" (include "public-pool.agentHost" .))
+    "oidcIssuer" (include "public-pool.oidcIssuer" .)
+    "caBundleFile" (ternary "/etc/public-pool/ca/ca.crt" "" (not (empty $v.engine.hub.caBundleRef.name)))
+    "sessionHost" (ternary (include "public-pool.sessionHost" .) "" $v.engine.hub.tunnel.enabled)
+    "sessionRecords" (include "public-pool.sessionRecords" . | fromJson)
+    "internalCallers" (list (printf "system:serviceaccount:%s:%s-services" $sys (include "public-pool.fullname" .)))
+    "openbao" (include "public-pool.openbaoRuntime" (dict "root" . "component" "hub") | fromJson)
+    "localSite" (ternary (dict "name" (include "public-pool.siteName" .) "dir" "/etc/public-pool/local-site") (dict) (eq (include "public-pool.localJoin" .) "true")))
+}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hub
+automountServiceAccountToken: true   # only for TokenReview (ADR-0016) and sessions DNS records (ADR-0029 §6)
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-config
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hub
+data:
+  hub.yaml: |
+    {{- toYaml $cfg | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hub
+spec:
+  replicas: {{ $v.engine.hub.replicas }}
+  selector:
+    matchLabels:
+      {{- include "public-pool.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: hub
+  template:
+    metadata:
+      labels:
+        {{- include "public-pool.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: hub
+      annotations:
+        checksum/config: {{ toYaml $cfg | sha256sum }}
+        {{- if $v.platform.monitoring.podAnnotations }}
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: /metrics
+        {{- end }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false   # a 10-minute token instead (TokenReview of internal API callers, ADR-0016, ADR-0028 §2)
+      {{- include "public-pool.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        {{- include "public-pool.podSecurityContext" . | nindent 8 }}
+        fsGroup: 65532   # the image's group: reads the secret files (mode 0440), nobody else
+      {{- include "public-pool.scheduling" (dict "root" . "component" "hub") | nindent 6 }}
+      containers:
+        - name: hub
+          image: {{ include "public-pool.image" (dict "img" $v.images.hub "root" .) }}
+          imagePullPolicy: {{ $v.images.hub.pullPolicy }}
+          args:
+            - serve
+            - --values=/etc/public-pool/hub.yaml
+            - --recovery-public-key=/etc/public-pool/recovery/recovery.pub
+            {{- if ne $v.platform.ingress.mode "hubTunnel" }}
+            - --trust-forwarded-for
+            {{- end }}
+          env:
+            - name: POD_NAMESPACE
+              valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+            # Secrets are files, not environment variables (ADR-0028 §6).
+            - { name: RP_DATABASE_URI_FILE, value: /etc/public-pool/secrets/database/uri }
+            - { name: RP_OIDC_CLIENT_ID_FILE, value: /etc/public-pool/secrets/oidc/client-id }
+            - { name: RP_OIDC_CLIENT_SECRET_FILE, value: /etc/public-pool/secrets/oidc/client-secret }
+            {{- if and $v.engine.hub.email.enabled $v.engine.hub.email.existingSecret }}
+            - { name: RP_SMTP_USERNAME_FILE, value: /etc/public-pool/secrets/smtp/username }
+            - { name: RP_SMTP_PASSWORD_FILE, value: /etc/public-pool/secrets/smtp/password }
+            {{- end }}
+          ports:
+            - { name: public, containerPort: 8080 }
+            - { name: agent, containerPort: 8081 }
+            - { name: internal, containerPort: 8082 }
+            - { name: metrics, containerPort: 9090 }
+          readinessProbe:
+            httpGet: { path: /readyz, port: internal }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: internal }
+            periodSeconds: 20
+          securityContext:
+            {{- include "public-pool.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            {{- include "public-pool.kubeTokenMount" . | nindent 12 }}
+            - { name: config, mountPath: /etc/public-pool, readOnly: true }
+            - { name: recovery, mountPath: /etc/public-pool/recovery, readOnly: true }
+            - { name: database, mountPath: /etc/public-pool/secrets/database, readOnly: true }
+            - { name: oidc, mountPath: /etc/public-pool/secrets/oidc, readOnly: true }
+            {{- if and $v.engine.hub.email.enabled $v.engine.hub.email.existingSecret }}
+            - { name: smtp, mountPath: /etc/public-pool/secrets/smtp, readOnly: true }
+            {{- end }}
+            {{- if $v.engine.hub.caBundleRef.name }}
+            - { name: ca, mountPath: /etc/public-pool/ca, readOnly: true }
+            {{- end }}
+            {{- if include "public-pool.localJoin" . }}
+            - { name: local-site, mountPath: /etc/public-pool/local-site, readOnly: true }
+            {{- end }}
+            {{- include "public-pool.openbaoMounts" . | nindent 12 }}
+          {{- with $v.engine.hub.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        {{- include "public-pool.kubeTokenVolume" . | nindent 8 }}
+        {{- include "public-pool.openbaoVolume" . | nindent 8 }}
+        - name: config
+          configMap: { name: {{ $name }}-config }
+        - name: recovery
+          configMap:
+            name: {{ $v.engine.hub.signing.recoveryPublicKeyRef.name }}
+            items: [{ key: {{ $v.engine.hub.signing.recoveryPublicKeyRef.key }}, path: recovery.pub }]
+        - name: database
+          secret:
+            secretName: {{ if eq $v.engine.hub.database.mode "bundled" }}{{ printf "%s-db" (include "public-pool.fullname" .) | trunc 50 | trimSuffix "-" }}-app{{ else }}{{ $v.engine.hub.database.existingSecret }}{{ end }}
+            items: [{ key: uri, path: uri }]
+            defaultMode: 0440
+        - name: oidc
+          secret:
+            secretName: {{ $v.publicPool.auth.existingSecret }}
+            items: [{ key: client-id, path: client-id }, { key: client-secret, path: client-secret }]
+            defaultMode: 0440
+        {{- if and $v.engine.hub.email.enabled $v.engine.hub.email.existingSecret }}
+        - name: smtp
+          secret:
+            secretName: {{ $v.engine.hub.email.existingSecret }}
+            items: [{ key: username, path: username }, { key: password, path: password }]
+            defaultMode: 0440
+        {{- end }}
+        {{- if $v.engine.hub.caBundleRef.name }}
+        - name: ca
+          configMap:
+            name: {{ $v.engine.hub.caBundleRef.name }}
+            items: [{ key: {{ $v.engine.hub.caBundleRef.key }}, path: ca.crt }]
+        {{- end }}
+        {{- if include "public-pool.localJoin" . }}
+        # Written by this release's own agent (ADR-0015); optional, so the hub
+        # starts before it exists and sees it once the kubelet syncs it.
+        - name: local-site
+          secret: { secretName: {{ include "public-pool.localSiteSecret" . }}, optional: true }
+        {{- end }}
+{{- range $listener := list "public" "agent" "internal" "metrics" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-{{ $listener }}
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: hub
+    public-pool.io/listener: {{ $listener }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "public-pool.selectorLabels" $ | nindent 4 }}
+    app.kubernetes.io/component: hub
+  ports:
+    - { name: http, port: 80, targetPort: {{ $listener }} }
+{{- end }}
+---
+# The hub checks the product services' ServiceAccount tokens with TokenReview.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}-token-review
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hub
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - { kind: ServiceAccount, name: {{ $name }}, namespace: {{ $sys }} }
+{{- end }}

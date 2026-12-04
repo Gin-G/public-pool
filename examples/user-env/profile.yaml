@@ -1,0 +1,19 @@
+# Public Pool — example user environment profile.
+# Lives in a git repo YOU own (default path: public-pool/profile.yaml).
+# The hub stores only a pointer to the repo and a validated render.
+# Spec: docs/user-environment-profile.md.
+apiVersion: public-pool.io/v1alpha1
+kind: EnvironmentProfile
+# Base image BY DIGEST. Must come from a registry the site allows; it is pulled
+# through the site's mirror if one is configured.
+image: ghcr.io/gin-g/public-pool-code-server@sha256:TODO
+devcontainer:
+  path: .devcontainer/devcontainer.json   # optional; supported subset TBD
+dotfiles:
+  repo: https://github.com/<you>/dotfiles
+  revision: main                           # pinned to a commit at render time
+  installCommand: ./install.sh             # runs as your mapped user at session start
+shell: bash
+packageEnvFiles:
+  - { type: conda, path: envs/analysis.yml }
+  - { type: pip,   path: requirements.txt }

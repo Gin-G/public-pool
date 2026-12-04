@@ -1,0 +1,50 @@
+# --- Go ---
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+coverage.*
+go.work
+go.work.sum
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# --- Node (portal build tooling, if any) ---
+node_modules/
+
+# --- Helm ---
+# Downloaded subchart archives; Chart.lock IS committed.
+charts/*/charts/*.tgz
+*.tgz
+
+# --- Local deploy state ---
+deploy/kind/e2e-timings.json
+deploy/codespaces/.site-name
+kubeconfig*
+*.kubeconfig
+
+# --- Secrets never belong in the repo ---
+*.key
+*.pem
+.env
+.env.*
+
+# --- Editors / OS ---
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store

@@ -1,0 +1,33 @@
+# Lint: YAML, Markdown, pins.
+# Every action is pinned by commit SHA.
+name: lint
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  yaml-markdown:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.12" }
+      - name: yamllint
+        run: |
+          pip install yamllint==1.38.0
+          # Helm templates are Go templates, not YAML; skip them.
+          yamllint -d '{extends: relaxed, rules: {line-length: disable}, ignore: ["charts/public-pool/templates/", "charts/public-pool/charts/"]}' .
+      - uses: DavidAnson/markdownlint-cli2-action@696eb3f2509270d7b882d2aa68347bc676e7af34 # v25.0.0
+        with:
+          globs: "**/*.md"
+
+  pins:
+    # Actions by commit SHA, the chart's third-party images by digest (ADR-0027 §6).
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: python3 .github/scripts/check-pins.py

@@ -1,0 +1,6 @@
+{{- /*
+Optional policy-engine resources for the chart's own namespaces (platform.policyEngine: kyverno | vap).
+
+Phase 0 stub: renders nothing. See public-pool-src/docs/security/threat-model.md T-7.
+TODO: allowed registries / digest pinning for session images; never cluster-wide unless opted in.
+*/ -}}

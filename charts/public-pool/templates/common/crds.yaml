@@ -1,0 +1,17 @@
+{{- /*
+CRDs as regular templates (ADR-0010 option C2), so `helm upgrade` and Argo CD
+upgrade them. Kept on `helm uninstall` (resource-policy: keep) so sessions and
+offers are never deleted by accident. Source of truth: engine/crds and
+product/crds; files/crds is a copy that engine/crds/crds_test.go keeps in sync.
+Set crds.install=false to manage CRDs separately.
+*/ -}}
+{{- if .Values.crds.install }}
+{{- range $path, $_ := .Files.Glob "files/crds/*.yaml" }}
+{{- $crd := $.Files.Get $path | fromYaml }}
+{{- $meta := $crd.metadata }}
+{{- $_ := set $meta "labels" (merge (default dict $meta.labels) (include "public-pool.labels" $ | fromYaml)) }}
+{{- $_ := set $meta "annotations" (merge (default dict $meta.annotations) (dict "helm.sh/resource-policy" "keep" "argocd.argoproj.io/sync-wave" "-10")) }}
+---
+{{ toYaml $crd }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,266 @@
+{{- /*
+Bundled OpenBao (openbao.mode=bundled, ADR-0023): holds the hub's work-order
+signing key and/or this site's agent key as non-exportable Transit keys that
+OpenBao rotates itself.
+
+- Never exposed: a ClusterIP Service, no Ingress, and a NetworkPolicy that
+  lets only this release's hub and agent pods reach port 8200.
+- Unsealed with a static key from a Secret the admin creates
+  (openbao.bundled.unsealKeySecret), so it restarts on its own.
+- Set up on first start by OpenBao's declarative self-initialization: Transit
+  and Kubernetes auth enabled, the keys created exportable=false with
+  auto_rotate_period, and policies allowing only `sign` and reading public
+  keys. The root token self-init uses is revoked and never shown to anyone.
+  Self-init runs once: changing these settings later means changing them in
+  OpenBao (or starting over with an empty volume).
+- Kubernetes auth checks pod tokens with the TokenReview API, so OpenBao's
+  ServiceAccount is bound to system:auth-delegator (the only cluster-wide
+  right it gets).
+*/ -}}
+{{- if eq .Values.openbao.mode "bundled" }}
+{{- $v := .Values }}
+{{- $o := $v.openbao }}
+{{- $name := include "public-pool.openbaoName" . }}
+{{- $sys := include "public-pool.systemNamespace" . }}
+{{- $hub := include "public-pool.isHub" . }}
+{{- $site := include "public-pool.isSite" . }}
+{{- $keys := list }}
+{{- if $hub }}{{- $keys = append $keys (dict "key" $o.hub.key "role" $o.hub.role "sa" (include "public-pool.hubName" .)) }}{{- end }}
+{{- if $site }}{{- $keys = append $keys (dict "key" $o.site.key "role" $o.site.role "sa" (include "public-pool.agentServiceAccount" .)) }}{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: openbao
+automountServiceAccountToken: true   # Kubernetes auth: OpenBao reviews pod tokens with its own
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ printf "%s-%s-tokenreview" $name $sys | trunc 63 | trimSuffix "-" }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: openbao
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: system:auth-delegator }
+subjects:
+  - { kind: ServiceAccount, name: {{ $name }}, namespace: {{ $sys }} }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-config
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: openbao
+data:
+  config.hcl: |
+    ui            = false
+    disable_mlock = true
+    # Reached only through the ClusterIP Service by the hub and agent pods
+    # (NetworkPolicy below). TODO(ADR-0023): TLS on this listener.
+    listener "tcp" {
+      address     = "0.0.0.0:8200"
+      tls_disable = true
+    }
+    storage "raft" {
+      path    = "/openbao/data"
+      node_id = "{{ $name }}-0"
+    }
+    api_addr     = "http://{{ $name }}.{{ $sys }}.svc:8200"
+    cluster_addr = "http://{{ $name }}-0.{{ $name }}-internal.{{ $sys }}.svc:8201"
+    seal "static" {
+      current_key_id = "public-pool-1"
+      current_key    = "file:///openbao/unseal/key"
+    }
+    initialize "public-pool" {
+      request "mount-transit" {
+        operation = "update"
+        path      = "sys/mounts/{{ $o.transitMount }}"
+        data      = { type = "transit" }
+      }
+      request "enable-kubernetes-auth" {
+        operation = "update"
+        path      = "sys/auth/kubernetes"
+        data      = { type = "kubernetes" }
+      }
+      request "configure-kubernetes-auth" {
+        operation = "update"
+        path      = "auth/kubernetes/config"
+        data      = { kubernetes_host = "https://kubernetes.default.svc", disable_iss_validation = true }
+      }
+      {{- range $i, $k := $keys }}
+      request "key-{{ $i }}" {
+        operation = "update"
+        path      = "{{ $o.transitMount }}/keys/{{ $k.key }}"
+        data      = { type = "ed25519", exportable = false, allow_plaintext_backup = false, auto_rotate_period = "{{ $o.keyRotationPeriod }}" }
+      }
+      request "policy-{{ $i }}" {
+        operation = "update"
+        path      = "sys/policies/acl/{{ $k.role }}"
+        data = {
+          policy = <<-EOT
+            # Sign with the key, and read its public keys. Nothing else: no
+            # export, no config, no rotation, no other keys.
+            path "{{ $o.transitMount }}/sign/{{ $k.key }}" { capabilities = ["update"] }
+            path "{{ $o.transitMount }}/keys/{{ $k.key }}" { capabilities = ["read"] }
+          EOT
+        }
+      }
+      request "role-{{ $i }}" {
+        operation = "update"
+        path      = "auth/kubernetes/role/{{ $k.role }}"
+        data = {
+          bound_service_account_names      = ["{{ $k.sa }}"]
+          bound_service_account_namespaces = ["{{ $sys }}"]
+          audience                         = "{{ $o.tokenAudience }}"
+          token_policies                   = ["{{ $k.role }}"]
+          token_ttl                        = "1h"
+          token_max_ttl                    = "1h"
+        }
+      }
+      {{- end }}
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: openbao
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "public-pool.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: openbao
+  ports:
+    - { name: api, port: 8200, targetPort: api }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-internal
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: openbao
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "public-pool.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: openbao
+  ports:
+    - { name: cluster, port: 8201, targetPort: cluster }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: openbao
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "public-pool.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: openbao
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- if $hub }}
+        - podSelector:
+            matchLabels:
+              {{- include "public-pool.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: hub
+        {{- end }}
+        {{- if $site }}
+        - podSelector:
+            matchLabels:
+              {{- include "public-pool.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: agent
+        {{- end }}
+      ports:
+        - { protocol: TCP, port: 8200 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: openbao
+spec:
+  replicas: 1   # self-initialization must run on one node only
+  serviceName: {{ $name }}-internal
+  selector:
+    matchLabels:
+      {{- include "public-pool.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: openbao
+  template:
+    metadata:
+      labels:
+        {{- include "public-pool.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: openbao
+      annotations:
+        checksum/config: {{ toJson (list $o $keys) | sha256sum }}
+    spec:
+      serviceAccountName: {{ $name }}
+      {{- include "public-pool.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: openbao
+          image: {{ include "public-pool.image" (dict "img" $v.images.openbao "root" .) }}
+          imagePullPolicy: {{ $v.images.openbao.pullPolicy }}
+          command: [bao, server, -config=/openbao/config/config.hcl]
+          env:
+            - { name: BAO_ADDR, value: "http://127.0.0.1:8200" }
+            - { name: SKIP_SETCAP, value: "true" }
+          ports:
+            - { name: api, containerPort: 8200 }
+            - { name: cluster, containerPort: 8201 }
+          readinessProbe:
+            httpGet: { path: /v1/sys/health, port: api }
+            periodSeconds: 5
+          securityContext:
+            {{- include "public-pool.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - { name: config, mountPath: /openbao/config, readOnly: true }
+            - { name: unseal, mountPath: /openbao/unseal, readOnly: true }
+            - { name: data, mountPath: /openbao/data }
+            - { name: tmp, mountPath: /tmp }
+          {{- with $o.bundled.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        - name: config
+          configMap: { name: {{ $name }}-config }
+        - name: unseal
+          secret: { secretName: {{ $o.bundled.unsealKeySecret }}, defaultMode: 0400 }
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with (default $v.platform.storage.classes.default $o.bundled.storage.storageClass) }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $o.bundled.storage.size }}
+{{- end }}

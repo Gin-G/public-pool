@@ -1,0 +1,32 @@
+# Public Pool — example static identity map (Phase 1 default provider).
+# Load into the ConfigMap/Secret referenced by
+# publicPool.identityMapping.static.ref. Rules: docs/identity-mapping.md §4.1.
+# There is no `projects` section: project-based access is reserved (ADR-0005).
+apiVersion: public-pool.io/v1alpha1
+kind: StaticIdentityMap
+version: "2026-11-16.1"          # bump on every change; recorded in the site audit log
+uidFloor: 1000
+users:
+  - sub: "http://cilogon.org/serverA/users/0000000"   # TODO(verify) CILogon sub format; get yours from the portal "who am I" page
+    username: jdoe
+    uid: 20001
+    gid: 20001
+    supplementalGroups: [30010, 30042]
+    home: /home/jdoe             # optional; only used if publicPool.sessions.homeMount.enabled
+  - sub: "http://cilogon.org/serverA/users/0000001"
+    username: asmith
+    uid: 20002
+    gid: 20002
+    supplementalGroups: [30010]
+  - sub: "preflight"              # preflight-only identity (docs/preflight.md); never usable for sessions
+    preflight: true
+    username: rp-preflight
+    uid: 20999
+    gid: 20999
+    supplementalGroups: [30042]
+groups:                          # every gid used above must appear here
+  - { name: jdoe,         gid: 20001 }
+  - { name: asmith,       gid: 20002 }
+  - { name: rp-preflight, gid: 20999 }
+  - { name: climate-lab,  gid: 30010 }
+  - { name: era5-readers, gid: 30042 }

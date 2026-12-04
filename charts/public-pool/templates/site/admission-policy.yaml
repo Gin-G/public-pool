@@ -1,0 +1,362 @@
+{{- /*
+The agent's admission fence (ADR-0023, ADR-0026 §4, ADR-0028 §2). RBAC alone
+can't say "only namespaces named rp-s-* that the agent labelled as its own",
+"only bind the session role inside them, and only to yourself", or "only
+pods shaped like a session"; this ValidatingAdmissionPolicy can. It applies
+only to requests from the agent and preflight ServiceAccounts, so it holds
+even if their token is stolen: whoever holds it can only do what the agent
+itself does.
+
+- Namespaces: named with the prefix, labelled as the agent's own (sessions,
+  or preflight's scratch ones), enforcing Pod Security restricted, carrying
+  only our labels and annotations.
+- RoleBindings: only the session role, inside those namespaces, to the caller.
+- Secrets and ConfigMaps: only the agent's credential (and local-site) Secret
+  and identity allocations ConfigMap, in the system namespace.
+- Inside a session namespace:
+  - Pods: a deadline (activeDeadlineSeconds) within the site's
+    publicPool.sessions.maxLifetime, when it caps it (ADR-0033); images
+    from publicPool.sessions.allowedRegistries (by digest when
+    requireDigest), exactly the site's pin for a repository it pins
+    (imagePins), and only pinned images with pinnedOnly; the mapped identity (UID >= identityMapping.uidFloor,
+    never group 0), emptyDir volumes only, no ServiceAccount token, no node,
+    runtime class, priority class, affinity or host aliases, tolerations only
+    for the site's GPU resources, node selectors only on the site's keys, and
+    NVIDIA_VISIBLE_DEVICES=void unless the pod asks for a GPU.
+  - Services: ClusterIP only, no externalIPs (CVE-2020-8554).
+  - NetworkPolicies: only "sessions": every pod, Ingress and Egress, in only
+    from the agent, out only to the DNS pods, the internet minus every always
+    denied range (if the site allows the internet), and ranges inside the
+    site's allowedNetworks or hubAllowedWithin. Never deleted (the namespace
+    takes them with it).
+  - ResourceQuotas: only "sessions", a pod count.
+  - No PVCs.
+- Inside a preflight namespace: pods only from preflight.testImage, the test
+  PVC, a deny-all ingress policy; nothing else.
+
+Keep in sync with what the agent creates (product/sessions/native,
+engine/agent/preflight) and with engine/netguard.AlwaysDenied (a Go test
+compares them). deploy/k3s-local/scenarios.sh S3 tries every escape.
+*/ -}}
+{{- if include "public-pool.isSite" . }}
+{{- $sys := include "public-pool.systemNamespace" . }}
+{{- $name := printf "%s-agent-fence" (include "public-pool.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- $prefix := .Values.namespaces.sessionPrefix }}
+{{- $np := .Values.platform.networkPolicy.sessions }}
+{{- $sess := .Values.publicPool.sessions }}
+{{- $lim := .Values.engine.site.capacity.limits }}
+{{- $registries := list }}
+{{- range $sess.allowedRegistries }}{{ $r := . | trim | lower | trimSuffix "/" }}{{ if $r }}{{ $registries = append $registries $r }}{{ end }}{{ end }}
+{{- /* The site's image pins (ADR-0032), as the agent names them (imageref.Canonical): an image from a pinned repository must be exactly the pin. */}}
+{{- $pins := list }}{{- $pinRefs := list }}
+{{- range $sess.imagePins | default list }}
+{{- $ref := . | trim }}
+{{- $first := regexReplaceAll "/.*$" $ref "" }}
+{{- if not (and (contains "/" $ref) (or (contains "." $first) (contains ":" $first) (eq $first "localhost"))) }}{{ $ref = printf "docker.io/%s" $ref }}{{ end }}
+{{- $repo := regexReplaceAll "@.*$" $ref "" }}
+{{- $repo = regexReplaceAll ":[^/:]*$" $repo "" }}
+{{- $pins = append $pins (dict "re" (printf "^%s(:[^/@]+)?(@.*)?$" (regexQuoteMeta $repo)) "ref" $ref) }}
+{{- $pinRefs = append $pinRefs $ref }}
+{{- end }}
+{{- $allowedCIDRs := list }}
+{{- range $np.allowedNetworks }}{{ $allowedCIDRs = append $allowedCIDRs .cidr }}{{ end }}
+{{- range $np.hubAllowedWithin }}{{ $allowedCIDRs = append $allowedCIDRs . }}{{ end }}
+{{- $denied4 := list }}{{- $denied6 := list }}
+{{- range concat (include "public-pool.alwaysDeniedCIDRs" . | fromYamlArray) ($np.denyCIDRs | default list) }}
+{{- if hasPrefix "::ffff:" (lower .) }}{{/* IPv4-mapped: netguard denies these as IPv4 */}}
+{{- else if contains ":" . }}{{ $denied6 = append $denied6 . }}
+{{- else }}{{ $denied4 = append $denied4 . }}{{ end }}
+{{- end }}
+{{- $dns := $np.dns | default dict }}
+{{- $agentLabels := dict "app.kubernetes.io/component" "agent" "app.kubernetes.io/instance" .Release.Name }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        resources: [namespaces]
+        operations: [CREATE, UPDATE, DELETE]
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: ["*"]
+        resources: [rolebindings]
+        operations: [CREATE, UPDATE]
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        resources: [secrets, configmaps]
+        operations: [CREATE]
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        resources: [pods, services, persistentvolumeclaims, resourcequotas, limitranges]
+        operations: [CREATE, UPDATE]
+      - apiGroups: [networking.k8s.io]
+        apiVersions: ["*"]
+        resources: [networkpolicies]
+        operations: [CREATE, UPDATE, DELETE]
+  matchConditions:
+    - name: agent-identities
+      expression: >-
+        request.userInfo.username in [
+          'system:serviceaccount:{{ $sys }}:{{ include "public-pool.agentServiceAccount" . }}',
+          'system:serviceaccount:{{ $sys }}:{{ include "public-pool.preflightServiceAccount" . }}']
+  variables:
+    - name: registries
+      expression: {{ toJson $registries | squote }}
+    - name: pins
+      expression: {{ toJson $pins | squote }}
+    - name: gpuResources
+      expression: {{ toJson ($lim.gpuResources | default list) | squote }}
+    - name: allowedCIDRs
+      expression: {{ toJson $allowedCIDRs | squote }}
+    - name: denied4
+      expression: {{ toJson $denied4 | squote }}
+    - name: denied6
+      expression: {{ toJson $denied6 | squote }}
+    # The namespace a namespaced request is in: one of the agent's session
+    # namespaces, or one of its preflight scratch namespaces.
+    - name: sessionNS
+      expression: >-
+        namespaceObject != null && namespaceObject.metadata.name.startsWith('{{ $prefix }}') &&
+        namespaceObject.metadata.?labels[?'public-pool.io/sessions'].orValue('') == 'true'
+    - name: preflightNS
+      expression: >-
+        namespaceObject != null && namespaceObject.metadata.name.startsWith('{{ $prefix }}') &&
+        namespaceObject.metadata.?labels[?'public-pool.io/component'].orValue('') == 'preflight'
+    - name: containers
+      expression: >-
+        request.resource.resource == 'pods' && request.operation != 'DELETE' ?
+        object.spec.containers + object.spec.?initContainers.orValue([]) + object.spec.?ephemeralContainers.orValue([]) : []
+    - name: wantsGPU
+      expression: >-
+        variables.containers.exists(c, c.?resources.?limits.orValue({}).exists(k, k in variables.gpuResources))
+  validations:
+    # --- cluster scope ----------------------------------------------------
+    # Namespaces the agent made itself carry public-pool.io/sessions=true
+    # (sessions) or public-pool.io/component=preflight. Nothing else does
+    # unless someone with rights to label namespaces put it there (the agent
+    # has none), so a stolen token can't touch kube-system, whatever its name.
+    - expression: >-
+        request.resource.resource != 'namespaces' ||
+        ((request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name).startsWith('{{ $prefix }}') &&
+         (request.operation == 'DELETE' ? oldObject : object).metadata.?labels.orValue({}).exists(k,
+           (k == 'public-pool.io/sessions' && (request.operation == 'DELETE' ? oldObject : object).metadata.labels[k] == 'true') ||
+           (k == 'public-pool.io/component' && (request.operation == 'DELETE' ? oldObject : object).metadata.labels[k] == 'preflight')))
+      message: "the Public Pool agent may only manage its own namespaces: named {{ $prefix }}* and labelled public-pool.io/sessions=true (or its preflight scratch namespaces)"
+      reason: Forbidden
+    # Pod Security restricted, at the current version: a stolen agent token
+    # can't make a privileged or baseline namespace.
+    - expression: >-
+        request.resource.resource != 'namespaces' || request.operation == 'DELETE' ||
+        (object.metadata.?labels[?'pod-security.kubernetes.io/enforce'].orValue('') == 'restricted' &&
+         object.metadata.?labels[?'pod-security.kubernetes.io/enforce-version'].orValue('latest') == 'latest')
+      message: "the Public Pool agent's namespaces must enforce Pod Security restricted (latest)"
+      reason: Forbidden
+    # Only our own labels and annotations: no label another policy (a
+    # NetworkPolicy namespaceSelector, a policy engine's exclusions) trusts.
+    - expression: >-
+        request.resource.resource != 'namespaces' || request.operation == 'DELETE' ||
+        (object.metadata.?labels.orValue({}).all(k, k in ['kubernetes.io/metadata.name', 'app.kubernetes.io/part-of',
+           'app.kubernetes.io/managed-by', 'public-pool.io/sessions', 'public-pool.io/component', 'public-pool.io/owner',
+           'public-pool.io/user', 'pod-security.kubernetes.io/enforce', 'pod-security.kubernetes.io/enforce-version']) &&
+         object.metadata.?annotations.orValue({}).all(k, k.startsWith('public-pool.io/')))
+      message: "the Public Pool agent's namespaces carry only its own labels and annotations"
+      reason: Forbidden
+    # RoleBindings: only the session role, only in the agent's own
+    # namespaces, and only for the caller itself.
+    - expression: >-
+        request.resource.resource != 'rolebindings' ||
+        ((variables.sessionNS || variables.preflightNS) &&
+         object.roleRef.kind == 'ClusterRole' &&
+         object.roleRef.name == '{{ include "public-pool.sessionClusterRole" . }}' &&
+         size(object.subjects) == 1 &&
+         object.subjects[0].kind == 'ServiceAccount' &&
+         'system:serviceaccount:' + object.subjects[0].?namespace.orValue('') + ':' + object.subjects[0].name == request.userInfo.username)
+      message: "the Public Pool agent may only bind the session role to itself, inside its own {{ $prefix }}* namespaces"
+      reason: Forbidden
+    - expression: >-
+        request.resource.resource != 'secrets' ||
+        (request.namespace == '{{ $sys }}' && object.metadata.name in ['{{ include "public-pool.credentialSecret" . }}'{{ if include "public-pool.localJoin" . }}, '{{ include "public-pool.localSiteSecret" . }}'{{ end }}])
+      message: "the Public Pool agent may only create its own credential (and local-site) Secret"
+      reason: Forbidden
+    - expression: >-
+        request.resource.resource != 'configmaps' ||
+        (request.namespace == '{{ $sys }}' && object.metadata.name == '{{ include "public-pool.identityAllocations" . }}')
+      message: "the Public Pool agent may only create its identity allocations ConfigMap"
+      reason: Forbidden
+
+    # --- inside its namespaces ---------------------------------------------
+    - expression: >-
+        !(request.resource.resource in ['pods', 'services', 'persistentvolumeclaims', 'resourcequotas', 'limitranges', 'networkpolicies']) ||
+        variables.sessionNS || variables.preflightNS
+      message: "the Public Pool agent works only inside its own {{ $prefix }}* namespaces"
+      reason: Forbidden
+
+    # Pods: what the agent's pod builder makes, nothing more. Pod Security
+    # restricted (enforced on the namespace) covers privilege, capabilities,
+    # host namespaces, hostPath and root; this covers the rest.
+    - expression: >-
+        request.resource.resource != 'pods' ||
+        (!has(object.spec.nodeName) && !has(object.spec.runtimeClassName) && !has(object.spec.priorityClassName) &&
+         !has(object.spec.affinity) && size(object.spec.?hostAliases.orValue([])) == 0 &&
+         object.spec.?automountServiceAccountToken.orValue(true) == false &&
+         object.spec.?serviceAccountName.orValue('default') == 'default' &&
+         object.spec.?schedulerName.orValue('default-scheduler') == 'default-scheduler' &&
+         size(object.spec.?ephemeralContainers.orValue([])) == 0)
+      message: "the Public Pool agent's pods may not pick a node, runtime class, priority, affinity, host aliases, scheduler or ServiceAccount, nor mount a ServiceAccount token"
+      reason: Forbidden
+    - expression: >-
+        request.resource.resource != 'pods' ||
+        ((object.spec.?securityContext.?runAsUser.orValue(0) >= {{ int .Values.publicPool.identityMapping.uidFloor }} ||
+          (variables.preflightNS && object.spec.?securityContext.?runAsUser.orValue(0) == 65532)) &&
+         object.spec.?securityContext.?runAsGroup.orValue(0) > 0 &&
+         object.spec.?securityContext.?fsGroup.orValue(1) > 0 &&
+         object.spec.?securityContext.?supplementalGroups.orValue([]).all(g, g > 0) &&
+         variables.containers.all(c,
+           c.?securityContext.?runAsUser.orValue(object.spec.?securityContext.?runAsUser.orValue(0)) ==
+             object.spec.?securityContext.?runAsUser.orValue(0) &&
+           c.?securityContext.?runAsGroup.orValue(1) > 0))
+      message: "the Public Pool agent's pods run as a mapped person: UID at least {{ int .Values.publicPool.identityMapping.uidFloor }}, never group 0"
+      reason: Forbidden
+    - expression: >-
+        request.resource.resource != 'pods' ||
+        object.spec.?volumes.orValue([]).all(v, has(v.emptyDir) ||
+          (variables.preflightNS && has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'rp-preflight-storage'))
+      message: "the Public Pool agent's pods mount only emptyDir volumes"
+      reason: Forbidden
+    - expression: >-
+        request.resource.resource != 'pods' ||
+        (variables.preflightNS ?
+          variables.containers.all(c, c.image == {{ .Values.preflight.testImage | squote }}) :
+          variables.containers.all(c, variables.registries.exists(r,
+            c.image.startsWith(r + '/') || c.image.startsWith(r + ':') || c.image.startsWith(r + '@')){{ if $sess.requireDigest }} &&
+            c.image.contains('@sha256:'){{ end }}))
+      message: "the Public Pool agent's pods run only images from publicPool.sessions.allowedRegistries{{ if $sess.requireDigest }}, pinned by digest{{ end }} (preflight: only preflight.testImage)"
+      reason: Forbidden
+{{- $maxLife := include "public-pool.timeoutSeconds" $sess.maxLifetime | int64 }}
+{{- if gt $maxLife 0 }}
+    - expression: >-
+        request.resource.resource != 'pods' || !variables.sessionNS ||
+        (has(object.spec.activeDeadlineSeconds) && object.spec.activeDeadlineSeconds <= {{ $maxLife }})
+      message: "the Public Pool agent's session pods end within this site's longest session ({{ $sess.maxLifetime }}, publicPool.sessions.maxLifetime): activeDeadlineSeconds at most {{ $maxLife }}"
+      reason: Forbidden
+{{- end }}
+    - expression: >-
+        request.resource.resource != 'pods' || variables.preflightNS ||
+        variables.containers.all(c, variables.pins.all(p, !c.image.matches(p.re) || c.image == p.ref){{ if $sess.pinnedOnly }} &&
+          variables.pins.exists(p, c.image == p.ref){{ end }})
+      message: "the Public Pool agent's pods run the site's pinned version of a pinned repository (publicPool.sessions.imagePins){{ if $sess.pinnedOnly }}, and only pinned images (pinnedOnly){{ end }}"
+      reason: Forbidden
+    - expression: >-
+        request.resource.resource != 'pods' ||
+        (object.spec.?tolerations.orValue([]).all(t,
+           t.?key.orValue('') in ['node.kubernetes.io/not-ready', 'node.kubernetes.io/unreachable'] ||
+           (variables.sessionNS && t.?key.orValue('') in variables.gpuResources && t.?effect.orValue('') == 'NoSchedule')) &&
+         object.spec.?nodeSelector.orValue({}).all(k, variables.sessionNS && k in {{ toJson ($lim.nodeSelectorKeys | default list) }}))
+      message: "the Public Pool agent's pods tolerate only the site's GPU taints, and select nodes only on engine.site.capacity.limits.nodeSelectorKeys"
+      reason: Forbidden
+    # No GPU asked for: none reachable. "void" overrides a CUDA image's own
+    # NVIDIA_VISIBLE_DEVICES=all; with a GPU, the device plugin chooses.
+    - expression: >-
+        request.resource.resource != 'pods' || variables.preflightNS ||
+        (variables.wantsGPU ?
+          variables.containers.all(c, !c.?env.orValue([]).exists(e, e.name.startsWith('NVIDIA_'))) :
+          variables.containers.all(c, c.?env.orValue([]).exists(e, e.name == 'NVIDIA_VISIBLE_DEVICES' && e.?value.orValue('') == 'void')))
+      message: "a Public Pool session that doesn't ask for a GPU must set NVIDIA_VISIBLE_DEVICES=void; one that does may not set NVIDIA_* itself"
+      reason: Forbidden
+
+    # Services: reachable inside the cluster only (and, by the session's
+    # NetworkPolicy, only by the agent). No NodePort or LoadBalancer, no
+    # externalIPs (CVE-2020-8554), no ExternalName.
+    - expression: >-
+        request.resource.resource != 'services' ||
+        (variables.sessionNS && object.spec.?type.orValue('ClusterIP') == 'ClusterIP' &&
+         size(object.spec.?externalIPs.orValue([])) == 0)
+      message: "the Public Pool agent creates only ClusterIP Services without externalIPs, in session namespaces"
+      reason: Forbidden
+
+    # Storage: only preflight's test claim, never bound to an existing volume.
+    - expression: >-
+        request.resource.resource != 'persistentvolumeclaims' ||
+        (variables.preflightNS && object.metadata.name == 'rp-preflight-storage' &&
+         !has(object.spec.volumeName) && !has(object.spec.selector) &&
+         !has(object.spec.dataSource) && !has(object.spec.dataSourceRef))
+      message: "the Public Pool agent claims no volumes (only preflight's test claim, never an existing volume)"
+      reason: Forbidden
+    - expression: >-
+        request.resource.resource != 'limitranges' &&
+        (request.resource.resource != 'resourcequotas' ||
+         (variables.sessionNS && object.metadata.name == 'sessions' &&
+          object.spec.?hard.orValue({}).all(k, k == 'pods')))
+      message: "the Public Pool agent sets only its pod-count quota"
+      reason: Forbidden
+
+    # NetworkPolicies: never deleted; in a preflight namespace only the
+    # deny-all ingress test; in a session namespace only "sessions", exactly
+    # as engine/netguard writes it.
+    - expression: >-
+        request.resource.resource != 'networkpolicies' ||
+        (request.operation != 'DELETE' &&
+         (variables.preflightNS ?
+           (object.metadata.name == 'rp-preflight-deny' && object.spec.?policyTypes.orValue([]) == ['Ingress'] &&
+            size(object.spec.?ingress.orValue([])) == 0 && size(object.spec.?egress.orValue([])) == 0) :
+           (object.metadata.name == 'sessions' &&
+            size(object.spec.podSelector.?matchLabels.orValue({})) == 0 &&
+            size(object.spec.podSelector.?matchExpressions.orValue([])) == 0 &&
+            'Ingress' in object.spec.?policyTypes.orValue([]) && 'Egress' in object.spec.?policyTypes.orValue([]))))
+      message: "the Public Pool agent may only write its own session NetworkPolicy (all pods, ingress and egress), never delete one"
+      reason: Forbidden
+    - expression: >-
+        request.resource.resource != 'networkpolicies' || request.operation == 'DELETE' || variables.preflightNS ||
+        object.spec.?ingress.orValue([]).all(r, size(r.?ports.orValue([])) == 0 && size(r.?from.orValue([])) > 0 &&
+          r.from.all(p, !has(p.ipBlock) &&
+            p.?namespaceSelector.?matchLabels.orValue({}) == {'kubernetes.io/metadata.name': '{{ $sys }}'} &&
+            size(p.?namespaceSelector.?matchExpressions.orValue([])) == 0 &&
+            p.?podSelector.?matchLabels.orValue({}) == {{ toJson $agentLabels }} &&
+            size(p.?podSelector.?matchExpressions.orValue([])) == 0))
+      message: "a session NetworkPolicy lets in only the agent's own pods"
+      reason: Forbidden
+    # "a contains b" is written as prefixLength and containsIP of b's network
+    # address: Kubernetes 1.31's cidr().containsCIDR() is true only for
+    # identical prefixes.
+    - expression: >-
+        request.resource.resource != 'networkpolicies' || request.operation == 'DELETE' || variables.preflightNS ||
+        object.spec.?egress.orValue([]).all(r, size(r.?to.orValue([])) > 0 && (
+          r.to.all(p, !has(p.ipBlock) &&
+            p.?namespaceSelector.?matchLabels.orValue({}) == {'kubernetes.io/metadata.name': {{ $dns.namespace | default "kube-system" | squote }}} &&
+            size(p.?namespaceSelector.?matchExpressions.orValue([])) == 0 &&
+            p.?podSelector.?matchLabels.orValue({}) == {{ toJson ($dns.podLabels | default (dict "k8s-app" "kube-dns")) }} &&
+            size(p.?podSelector.?matchExpressions.orValue([])) == 0) &&
+          size(r.?ports.orValue([])) > 0 && r.ports.all(pt, pt.?port.orValue(0) == 53)
+          ||
+          r.to.all(p, has(p.ipBlock) && !has(p.namespaceSelector) && !has(p.podSelector) && (
+            {{- if $np.internet }}
+            (p.ipBlock.cidr == '0.0.0.0/0' &&
+             variables.denied4.all(d, p.ipBlock.?except.orValue([]).exists(e,
+               cidr(e).prefixLength() <= cidr(d).prefixLength() && cidr(e).containsIP(cidr(d).masked().ip())))) ||
+            (p.ipBlock.cidr == '::/0' &&
+             variables.denied6.all(d, p.ipBlock.?except.orValue([]).exists(e,
+               cidr(e).prefixLength() <= cidr(d).prefixLength() && cidr(e).containsIP(cidr(d).masked().ip())))) ||
+            {{- end }}
+            (size(p.ipBlock.?except.orValue([])) == 0 &&
+             variables.allowedCIDRs.exists(a,
+               cidr(a).prefixLength() <= cidr(p.ipBlock.cidr).prefixLength() &&
+               cidr(a).containsIP(cidr(p.ipBlock.cidr).masked().ip())))))))
+      message: "a session NetworkPolicy lets out only DNS, {{ if $np.internet }}the internet minus every always-denied range, {{ end }}and ranges inside allowedNetworks or hubAllowedWithin"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $name }}
+  validationActions: [Deny]
+{{- end }}

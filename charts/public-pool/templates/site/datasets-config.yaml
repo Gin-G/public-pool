@@ -1,0 +1,6 @@
+{{- /*
+Site dataset catalog (publicPool.datasets) rendered into agent config. Mount specs stay in-cluster; only metadata is published to the hub.
+
+Phase 0 stub: renders nothing. See ADR-0008, docs/datasets.md.
+TODO: ConfigMap; s3 credentials only by Secret reference.
+*/ -}}

@@ -1,0 +1,44 @@
+Public Pool {{ .Chart.AppVersion }} (chart {{ .Chart.Version }}), role: {{ .Values.role }}
+
+Phase 1: the hub (console and enrollment) and the site agent (preflight and
+joining) work. Sessions, offers, and work orders are not built yet.
+
+{{- if include "public-pool.isHub" . }}
+
+Hub
+  Portal/API:  {{ .Values.engine.hub.publicURL }}
+  Console:     {{ .Values.engine.hub.publicURL }} (sign in with the pool's identity provider)
+{{- if not .Values.engine.hub.bootstrapOperators }}
+  NO POOL OPERATORS YET. Sign in, copy your subject from the top of My sites,
+  set engine.hub.bootstrapOperators: [<subject>], and run helm upgrade. The
+  hub adds them on restart while the operator list is still empty.
+{{- end }}
+  Site admins sign in, ask to host a site (or you invite them by email), install,
+  and confirm their cluster's code at {{ .Values.engine.hub.publicURL }}/join.
+  You then approve the join request. Invitations last {{ .Values.engine.hub.enrollment.invitationTTL }} by default.
+  There is no auto-enrollment: every site needs an invitation, its admin's
+  confirmation, AND your approval.
+{{- end }}
+
+{{- if include "public-pool.isSite" . }}
+
+Site "{{ include "public-pool.siteName" . }}"
+  Hub:           {{ .Values.engine.site.hubURL }}
+  Session ingress mode: {{ .Values.platform.ingress.mode }}
+  To join: the agent prints a code; enter it at the hub's /join page.
+    kubectl -n {{ include "public-pool.systemNamespace" . }} logs deploy/{{ include "public-pool.fullname" . }}-agent | grep code
+  Check preflight results:
+    kubectl -n {{ include "public-pool.systemNamespace" . }} logs job/{{ include "public-pool.preflightJobName" . }}
+  Datasets or capabilities that fail preflight are never advertised to the hub.
+{{- range .Values.publicPool.datasets }}
+{{- if eq .mount.type "hostPath" }}
+  WARNING: dataset {{ .id }} uses hostPath; intended for homelab/CI only.
+{{- end }}
+{{- if and (hasKey .mount "readOnly") (not .mount.readOnly) }}
+  WARNING: dataset {{ .id }} is mounted read-write.
+{{- end }}
+{{- end }}
+{{- if not .Values.platform.networkPolicy.enabled }}
+  WARNING: platform.networkPolicy.enabled=false; the site will report Degraded and run no sessions.
+{{- end }}
+{{- end }}

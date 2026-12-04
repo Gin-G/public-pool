@@ -1,0 +1,108 @@
+{{- /*
+Site agent (Go, image: images.agent). Today: joins the pool (gets a code
+from the hub and logs it for the site admin to confirm at the hub's /join
+page, then waits for the operator's approval; ADR-0014) and then stays up. Later: offers, work orders, tunnel,
+controllers (ADR-0002, ADR-0003).
+
+One replica with Recreate: two agents must never run with the same site key
+(the hub would freeze the site, ADR-0012). TODO: leader election for HA.
+*/ -}}
+{{- if include "public-pool.isSite" . }}
+{{- $v := .Values }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ printf "%s-agent" (include "public-pool.fullname" .) | trunc 63 | trimSuffix "-" }}
+  namespace: {{ include "public-pool.systemNamespace" . }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agent
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels:
+      {{- include "public-pool.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: agent
+  template:
+    metadata:
+      labels:
+        {{- include "public-pool.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: agent
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/site/agent-config.yaml") . | sha256sum }}
+        {{- if $v.platform.monitoring.podAnnotations }}
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: /metrics
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "public-pool.agentServiceAccount" . }}
+      automountServiceAccountToken: false   # a 10-minute token instead, below (ADR-0028 §2)
+      {{- include "public-pool.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        {{- include "public-pool.podSecurityContext" . | nindent 8 }}
+      {{- include "public-pool.scheduling" (dict "root" . "component" "agent") | nindent 6 }}
+      containers:
+        - name: agent
+          image: {{ include "public-pool.image" (dict "img" $v.images.agent "root" .) }}
+          imagePullPolicy: {{ $v.images.agent.pullPolicy }}
+          args: [run, --values=/etc/public-pool/values.yaml, --metrics-addr=:9090]
+          env:
+            - name: POD_NAMESPACE
+              valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+            # This cluster's own addresses, never reachable from sessions (PF-SESSION-EGRESS, ADR-0023).
+            - name: POD_IP
+              valueFrom: { fieldRef: { fieldPath: status.podIP } }
+            - name: POD_IPS
+              valueFrom: { fieldRef: { fieldPath: status.podIPs } }
+            {{- if and (include "public-pool.isHub" .) (empty $v.engine.site.trust.oidc.audiences) }}
+            # role hub+site: launches must carry sign-ins for this hub's own client (ADR-0023).
+            - name: RP_TRUST_OIDC_AUDIENCE
+              valueFrom: { secretKeyRef: { name: {{ $v.publicPool.auth.existingSecret }}, key: client-id } }
+            {{- end }}
+          ports:
+            - { name: metrics, containerPort: 9090 }   # docs/metrics.md
+          securityContext:
+            {{- include "public-pool.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            {{- include "public-pool.kubeTokenMount" . | nindent 12 }}
+            - { name: config, mountPath: /etc/public-pool, readOnly: true }
+            {{- if $v.engine.site.hubCABundleRef.name }}
+            - { name: hub-ca, mountPath: /etc/public-pool/hub-ca, readOnly: true }
+            {{- end }}
+            {{- include "public-pool.openbaoMounts" . | nindent 12 }}
+          {{- with $v.engine.site.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        {{- include "public-pool.kubeTokenVolume" . | nindent 8 }}
+        {{- include "public-pool.openbaoVolume" . | nindent 8 }}
+        - name: config
+          configMap:
+            name: {{ printf "%s-agent-config" (include "public-pool.fullname" .) | trunc 63 | trimSuffix "-" }}
+        {{- if $v.engine.site.hubCABundleRef.name }}
+        - name: hub-ca
+          configMap:
+            name: {{ $v.engine.site.hubCABundleRef.name }}
+            items: [{ key: {{ $v.engine.site.hubCABundleRef.key | default "ca.crt" }}, path: ca.crt }]
+        {{- end }}
+---
+# Prometheus metrics (docs/metrics.md). Nothing else listens on the agent.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ printf "%s-agent-metrics" (include "public-pool.fullname" .) | trunc 63 | trimSuffix "-" }}
+  namespace: {{ include "public-pool.systemNamespace" . }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agent
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "public-pool.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: agent
+  ports:
+    - { name: metrics, port: 9090, targetPort: metrics }
+{{- end }}

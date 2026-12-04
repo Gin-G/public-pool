@@ -1,0 +1,103 @@
+{{- /*
+Preflight Job (site role). Runs `public-pool-agent preflight` once with the
+same checks the agent runs at startup and on `preflight.interval`.
+See docs/preflight.md.
+
+- Rendered for role site / hub+site so the quickstart can run it on its own.
+- When preflight.hookJob=true it also becomes a pre-install/pre-upgrade Helm
+  hook. Off by default because Argo CD maps hooks differently.
+- Runs as its own ServiceAccount with exactly the agent's rights (rbac.yaml),
+  so PF-RBAC verifies the real least-privilege setup.
+- Reads the agent config ConfigMap (agent-config.yaml), the same keys the CLI
+  reads with --values.
+- Its name ends in a hash of the pod template and agent config
+  (public-pool.preflightJobName): a Job can't be changed in place, so a
+  changed image or config gets a new Job and Helm removes the old one.
+*/ -}}
+{{- if include "public-pool.isSite" . }}
+{{- $name := include "public-pool.preflightServiceAccount" . }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ include "public-pool.systemNamespace" . }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: preflight
+  {{- if .Values.preflight.hookJob }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation
+  {{- end }}
+automountServiceAccountToken: false   # mounted per pod below, only where needed
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "public-pool.preflightJobName" . }}
+  namespace: {{ include "public-pool.systemNamespace" . }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: preflight
+  {{- if or .Values.global.commonAnnotations .Values.preflight.hookJob }}
+  annotations:
+    {{- with .Values.global.commonAnnotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- if .Values.preflight.hookJob }}
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation
+    {{- end }}
+  {{- end }}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    {{- include "public-pool.preflightPodTemplate" . | nindent 4 }}
+{{- end }}
+
+{{- /* The Job's pod template; also hashed into the Job's name. */ -}}
+{{- define "public-pool.preflightPodTemplate" -}}
+metadata:
+  labels:
+    {{- include "public-pool.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: preflight
+spec:
+  restartPolicy: Never
+  serviceAccountName: {{ include "public-pool.preflightServiceAccount" . }}
+  automountServiceAccountToken: false   # a 10-minute token instead, below (ADR-0028 §2)
+  {{- include "public-pool.imagePullSecrets" . | nindent 2 }}
+  securityContext:
+    {{- include "public-pool.podSecurityContext" . | nindent 4 }}
+  {{- include "public-pool.scheduling" (dict "root" . "component" "agent") | nindent 2 }}
+  containers:
+    - name: preflight
+      image: {{ include "public-pool.image" (dict "img" .Values.images.agent "root" .) | quote }}
+      imagePullPolicy: {{ .Values.images.agent.pullPolicy | default "IfNotPresent" }}
+      args:
+        - preflight
+        - --values=/etc/public-pool/values.yaml
+        - --output=json
+      env:
+        - name: POD_NAMESPACE
+          valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+        # This cluster's own addresses, never reachable from sessions (PF-SESSION-EGRESS, ADR-0023).
+        - name: POD_IP
+          valueFrom: { fieldRef: { fieldPath: status.podIP } }
+        - name: POD_IPS
+          valueFrom: { fieldRef: { fieldPath: status.podIPs } }
+      volumeMounts:
+        {{- include "public-pool.kubeTokenMount" . | nindent 8 }}
+        - { name: config, mountPath: /etc/public-pool, readOnly: true }
+      securityContext:
+        {{- include "public-pool.containerSecurityContext" . | nindent 8 }}
+      resources:
+        requests: { cpu: 50m, memory: 64Mi }
+        limits: { memory: 256Mi }
+  volumes:
+    {{- include "public-pool.kubeTokenVolume" . | nindent 4 }}
+    - name: config
+      configMap: { name: {{ printf "%s-agent-config" (include "public-pool.fullname" .) | trunc 63 | trimSuffix "-" }} }
+{{- end -}}

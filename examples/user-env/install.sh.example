@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Example dotfiles install script for a Public Pool session.
+# Runs as the mapped (non-root) user at session start. Must be idempotent,
+# must not use sudo, and should only write under $HOME.
+set -euo pipefail
+ln -sf "$PWD/.bashrc" "$HOME/.bashrc"
+ln -sf "$PWD/.gitconfig" "$HOME/.gitconfig"

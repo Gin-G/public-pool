@@ -1,0 +1,33 @@
+{{- /*
+Hub Postgres (ADR-0011).
+  mode=external: nothing rendered; engine.hub.database.existingSecret holds the URI (key `uri`).
+  mode=bundled:  a CloudNativePG Cluster. Needs the CNPG operator: already on
+                 the cluster, or from this chart (dependencies.postgres.install).
+                 With the chart's copy, the first install needs a second
+                 `helm upgrade`, because Helm checks the Cluster kind before the
+                 operator's CRDs exist. TODO: split that, or a pre-install hook.
+                 CNPG writes the connection URI to Secret <fullname>-db-app (key `uri`).
+*/ -}}
+{{- if and (include "public-pool.isHub" .) (eq .Values.engine.hub.database.mode "bundled") }}
+{{- $db := .Values.engine.hub.database.bundled }}
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ printf "%s-db" (include "public-pool.fullname" .) | trunc 50 | trimSuffix "-" }}
+  namespace: {{ include "public-pool.systemNamespace" . }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: database
+spec:
+  instances: {{ $db.instances }}
+  imageName: {{ $db.imageName }}
+  bootstrap:
+    initdb:
+      database: public_pool
+      owner: public_pool
+  storage:
+    size: {{ $db.size }}
+    {{- with (default .Values.platform.storage.classes.default $db.storageClass) }}
+    storageClass: {{ . }}
+    {{- end }}
+{{- end }}

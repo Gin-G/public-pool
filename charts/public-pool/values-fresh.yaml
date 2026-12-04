@@ -1,0 +1,57 @@
+# values-fresh.yaml: overlay for a BRAND-NEW cluster that has none of the
+# usual platform pieces. Layer it on top of a role profile:
+#
+#   helm upgrade --install rp charts/public-pool -n public-pool \
+#     -f charts/public-pool/examples/fresh-kind.yaml \
+#     -f charts/public-pool/values-fresh.yaml
+#
+# It turns on every bundled dependency. Do NOT use it on a cluster that already
+# runs cert-manager, an ingress controller, Kyverno or CloudNativePG: those
+# install cluster-scoped CRDs and webhooks. On existing clusters keep
+# `dependencies.*.install: false` (the default) and point the values at what you
+# already run (see examples/existing-generic.yaml).
+#
+# Subchart versions are pinned in Chart.yaml.
+
+dependencies:
+  certManager: { install: true }
+  ingress:     { install: true, controller: traefik }
+  kyverno:     { install: true }
+  postgres:    { install: true, operator: cnpg }
+
+engine:
+  hub:
+    database:
+      # Bundled Postgres via the CloudNativePG operator installed above (ADR-0011).
+      mode: bundled
+      existingSecret: ""
+
+platform:
+  ingress:
+    mode: ingress
+    # IngressClass created by the bundled Traefik subchart (named below).
+    className: traefik
+    tls:
+      certManager:
+        enabled: true
+        # TODO(ADR-0010): the chart does not create issuers (cluster-scoped).
+        # Create this ClusterIssuer yourself after cert-manager is up, or add an
+        # opt-in `platform.ingress.tls.certManager.createIssuer` value.
+        issuerRef: { kind: ClusterIssuer, name: public-pool-selfsigned }
+  policyEngine: kyverno
+
+# ---- Subchart values (alias keys from Chart.yaml) ----
+certManager:
+  # cert-manager >= v1.15 chart key for installing CRDs with the release.
+  crds:
+    enabled: true
+
+traefik:
+  ingressClass:
+    enabled: true
+    isDefaultClass: false
+    name: traefik
+
+kyverno: {}
+
+cnpg: {}

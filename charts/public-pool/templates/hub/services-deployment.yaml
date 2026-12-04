@@ -1,0 +1,101 @@
+{{- /*
+Hub product services (Python/FastAPI, image: images.services; ADR-0006,
+ADR-0016): the sessions API and launch pages under /app and /api on the hub
+host. They call the hub's internal listener with a projected ServiceAccount
+token (audience public-pool-hub), which the hub checks with TokenReview.
+No other Kubernetes API access.
+*/ -}}
+{{- if include "public-pool.isHub" . }}
+{{- $v := .Values }}
+{{- $name := printf "%s-services" (include "public-pool.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- $sys := include "public-pool.systemNamespace" . }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: services
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: services
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "public-pool.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: services
+  template:
+    metadata:
+      labels:
+        {{- include "public-pool.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: services
+      {{- if $v.platform.monitoring.podAnnotations }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: /metrics
+      {{- end }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      {{- include "public-pool.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        {{- include "public-pool.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: services
+          image: {{ include "public-pool.image" (dict "img" $v.images.services "root" .) }}
+          imagePullPolicy: {{ $v.images.services.pullPolicy }}
+          env:
+            - { name: RP_HUB_INTERNAL_URL, value: {{ printf "http://%s-internal.%s.svc" (include "public-pool.hubName" .) $sys | quote }} }
+            - { name: RP_PUBLIC_URL, value: {{ $v.engine.hub.publicURL | quote }} }
+            - { name: RP_DISPLAY_NAME, value: {{ $v.engine.hub.displayName | quote }} }
+            - { name: RP_TOKEN_FILE, value: /var/run/secrets/public-pool/hub/token }
+            - { name: RP_METRICS_PORT, value: "9090" }
+          ports:
+            - { name: http, containerPort: 8000 }
+            - { name: metrics, containerPort: 9090 }   # docs/metrics.md; not routed by the Ingress
+          readinessProbe:
+            httpGet: { path: /app/healthz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /app/healthz, port: http }
+            periodSeconds: 20
+          securityContext:
+            {{- include "public-pool.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - { name: hub-token, mountPath: /var/run/secrets/public-pool/hub, readOnly: true }
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 256Mi }
+      volumes:
+        - name: hub-token
+          projected:
+            sources:
+              - serviceAccountToken: { audience: public-pool-hub, expirationSeconds: 3600, path: token }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: services
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "public-pool.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: services
+  ports:
+    - { name: http, port: 80, targetPort: http }
+    - { name: metrics, port: 9090, targetPort: metrics }
+{{- end }}

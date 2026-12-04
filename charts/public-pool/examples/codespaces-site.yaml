@@ -1,0 +1,64 @@
+# Phase 2: ephemeral site from a GitHub Codespace (k3s, via k3d, inside the codespace).
+# Behind NAT with NO inbound access: sessions are served through the hub tunnel.
+# Used by deploy/codespaces/. The site admin signs in to the hub, confirms the
+# agent's join code at /join with their invitation, and the operator approves it
+# (ADR-0014). Nothing secret is pasted into the codespace.
+
+role: site
+
+global:
+  clusterName: codespace-changeme       # deploy/codespaces sets a unique name per codespace
+
+# deploy/codespaces/setup.sh builds the agent image from the checkout and loads
+# it into k3s (images.agent is overridden there).
+images:
+  authProxy: { tag: "0.1.0" }
+
+engine:
+  site:
+    # setup.sh sets these from RP_TRUST_ISSUER / RP_TRUST_AUDIENCE (shown with your invitation).
+    trust:
+      oidc: { issuers: [https://dex.home.example.org], audiences: [public-pool-hub] }
+    name: codespace-changeme
+    hubURL: https://pool-agents.home.example.org
+    capacity:
+      maxSessions: 2
+      maxSessionsPerUser: 1
+      flavors:
+        - { name: tiny, cpu: "1", memory: 2Gi, ephemeralStorage: 5Gi }
+
+platform:
+  storage:
+    classes: { default: local-path }    # k3s's default StorageClass
+  ingress:
+    mode: hubTunnel                     # no inbound access; ADR-0003
+  networkPolicy:
+    enabled: true                       # k3s enforces it (kube-router); preflight checks
+
+publicPool:
+  # Each person the hub lets launch here gets their own uid on their first
+  # launch (no POSIX accounts in a codespace; docs/identity-mapping.md §4.5).
+  # setup.sh switches to a static map when RP_IDENTITY_MAP is set.
+  identityMapping:
+    provider: allocate
+  datasets:
+    - id: codespaces-sample
+      title: "Codespaces sample dataset"
+      description: "Tiny sample dataset bundled with deploy/codespaces"
+      size: 100Mi
+      access: { rule: public }
+      sentinel: README.txt
+      mount:
+        type: hostPath                  # k3s node path, filled by start-k3s.sh
+        readOnly: true
+        hostPath: { path: /data/public-pool-sample }
+  sessions:
+    interfaces: [terminal, codeServer]
+    idleTimeout: 1h
+    maxLifetime: 4h
+
+# Keys live in a bundled OpenBao (ADR-0023). Create its unseal key first:
+#   kubectl -n public-pool create secret generic rp-openbao-unseal --from-file=key=<(openssl rand 32)
+openbao:
+  bundled:
+    unsealKeySecret: rp-openbao-unseal

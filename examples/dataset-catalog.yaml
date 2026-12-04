@@ -1,0 +1,44 @@
+# Public Pool — example site dataset catalog.
+# Paste under `publicPool.datasets` in your values file (same shape as
+# charts/public-pool/values.yaml). Only metadata is published to the hub;
+# `mount` never leaves the site. Schema: docs/datasets.md, ADR-0008.
+# Access rules: public | group  (project is reserved, ADR-0005).
+datasets:
+  # Homelab / CI sample: a directory on the node. hostPath is for single-node
+  # homelab and CI only.
+  - id: sample-era5-subset
+    title: "ERA5 subset (sample)"
+    description: "Small sample for testing the end-to-end flow"
+    size: 20Gi
+    access: { rule: public }
+    sentinel: README.txt
+    mount:
+      type: hostPath
+      readOnly: true
+      hostPath: { path: /srv/data/era5-sample }
+
+  # NFS export, readable by everyone with a mapped account.
+  - id: campaign-sample
+    title: "Campaign storage sample (NFS)"
+    description: "Read-only NFS export; mount options come from node config"
+    size: 2Ti
+    access: { rule: public }
+    externalRecord: ""               # optional CKAN/STAC record URL
+    sentinel: .public-pool-sentinel
+    expectOwnerUID: 20001            # preflight fails (idmap-mismatch) if the sentinel shows 65534
+    mount:
+      type: nfs
+      readOnly: true
+      nfs: { server: nfs.example.org, path: /exports/campaign/sample }
+
+  # Group-restricted: only users whose mapped groups include era5-readers.
+  - id: era5-full
+    title: "ERA5 (restricted)"
+    description: "Full ERA5 mirror; site POSIX group era5-readers"
+    size: 400Ti
+    access: { rule: group, group: era5-readers }
+    sentinel: README.txt
+    mount:
+      type: pvc
+      readOnly: true
+      pvc: { claimName: era5-cephfs }  # existing CSI-backed PVC (e.g. CephFS) in the session namespace pattern

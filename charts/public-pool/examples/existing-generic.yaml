@@ -1,0 +1,77 @@
+# Existing ("brownfield") cluster joining a pool as a SITE. Everything the
+# cluster already runs is referenced, nothing is installed: all
+# dependencies.*.install stay false. Replace every example value.
+
+role: site
+
+global:
+  clusterName: example-site
+  baseDomain: k8s.example.edu
+  imageRegistry: ""                     # set to your mirror if pulls must go through it
+  imagePullSecrets: []
+
+images:
+  agent:     { tag: "0.1.0" }
+  authProxy: { tag: "0.1.0" }
+
+engine:
+  site:
+    # Shown with your invitation under My sites: the hub's identity provider and client ID (ADR-0023).
+    trust:
+      oidc: { issuers: [https://cilogon.org], audiences: [your-hub-client-id] }
+    name: example-site
+    hubURL: https://pool-agents.example.org    # shown with your invitation under My sites in the hub console
+    capacity:
+      maxSessions: 20
+      maxSessionsPerUser: 2
+      flavors:
+        - { name: small,  cpu: "2", memory: 8Gi,  ephemeralStorage: 20Gi }
+        - { name: medium, cpu: "8", memory: 32Gi, ephemeralStorage: 50Gi }
+    policy:
+      drain: false
+
+platform:
+  storage:
+    classes: { default: example-rbd }
+  ingress:
+    mode: ingress
+    className: nginx                    # your existing IngressClass
+    annotations: {}
+    tls:
+      certManager:
+        enabled: true
+        issuerRef: { kind: ClusterIssuer, name: example-dns01 }
+  dns:
+    externalDNS:
+      annotations: {}                   # e.g. external-dns.alpha.kubernetes.io/target
+  networkPolicy:
+    enabled: true
+  policyEngine: none
+  tenancy: namespaces
+  scheduling:
+    sessions:
+      nodeSelector: { node-role.example.edu/interactive: "true" }
+
+publicPool:
+  identityMapping:
+    provider: static
+    static:
+      ref: { kind: Secret, name: identity-map, key: map.yaml }
+  datasets:
+    - id: example-climate-archive
+      title: "Example climate archive"
+      description: "Read-only NFS export"
+      size: 120Ti
+      access: { rule: group, group: climate-readers }
+      sentinel: .public-pool-sentinel
+      expectOwnerUID: 30010             # preflight fails (dataset hidden) if files show as 65534
+      mount:
+        type: nfs
+        readOnly: true
+        nfs: { server: nfs.example.edu, path: /export/climate }
+
+# Keys live in a bundled OpenBao (ADR-0023). Create its unseal key first:
+#   kubectl -n public-pool create secret generic rp-openbao-unseal --from-file=key=<(openssl rand 32)
+openbao:
+  bundled:
+    unsealKeySecret: rp-openbao-unseal

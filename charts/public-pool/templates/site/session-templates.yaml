@@ -1,0 +1,6 @@
+{{- /*
+Site-owned session pod templates (native backend): auth proxy sidecar + interface container, securityContext from identity mapping, dataset mounts, scratch. Work orders carry intent only; the pod spec comes from here.
+
+Phase 0 stub: renders nothing. See docs/sessions.md, ADR-0007, ADR-0009.
+TODO: one template per interface in publicPool.sessions.interfaces.
+*/ -}}

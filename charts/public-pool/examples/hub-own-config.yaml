@@ -1,0 +1,76 @@
+# A hub on a cluster you already run, with your own configuration for
+# everything around it: ingress controller, TLS, DNS, OIDC provider, Postgres,
+# and image registry. The chart installs none of these (all bundled
+# dependencies stay off) and refuses to install until each required value
+# below is set. Replace every example.org name and every REPLACE-ME.
+#
+# Before installing, create in the hub's namespace (default public-pool):
+#   - Secret <auth.existingSecret>  keys client-id, client-secret: an OIDC
+#     client registered with your provider, redirect URI
+#     https://<hubHost>/auth/callback
+#   - Secret <database.existingSecret>  key uri: postgres://user:pass@host:5432/db
+#     (or use database.mode: bundled with the CloudNativePG operator installed)
+#   - ConfigMap <signing.recoveryPublicKeyRef.name>  key recovery.pub: the PUBLIC
+#     half of an Ed25519 recovery key kept offline (public-pool-src/docs/security/credentials.md C5)
+#   - TLS: a Secret covering both host names, or a cert-manager issuer
+#   - a pull Secret, if your registry is private (global.imagePullSecrets)
+#
+# Install a released chart (its images are pinned by digest, nothing to set):
+#   helm install rp oci://<registry>/<project>/public-pool --version X.Y.Z \
+#     -n public-pool --create-namespace -f my-hub.yaml
+# or from a checkout, with images you built (docs/pool-operator-guide.md):
+#   helm install rp charts/public-pool -n public-pool --create-namespace -f my-hub.yaml
+
+role: hub
+
+global:
+  clusterName: home                       # any name for this cluster
+  baseDomain: example.org                 # REPLACE-ME: hub host names default to pool.<baseDomain>, pool-agents.<baseDomain>
+  imagePullSecrets: []                    # e.g. [{ name: my-registry-pull }]
+
+# Only when installing from a checkout, or with images you built yourself.
+# Clear the digest when you set your own tag: a digest wins over a tag.
+# images:
+#   hub: { repository: registry.example.org/public-pool-hub, tag: REPLACE-ME, digest: "" }
+
+engine:
+  hub:
+    publicURL: https://pool.example.org   # REPLACE-ME: must match platform.ingress.hubHost
+    # OIDC subjects of the first pool operators, added while the hub has none.
+    # Unknown yet? Leave it empty, install, sign in, copy your subject from the
+    # top of My sites, set it here, and helm upgrade.
+    bootstrapOperators: []
+    # Who may sign in: invited (operators, invited people, site contacts) or open.
+    signIn: invited
+    enrollment:
+      invitationTTL: 72h
+    signing:
+      recoveryPublicKeyRef: { name: public-pool-recovery, key: recovery.pub }
+    database:
+      mode: external
+      existingSecret: public-pool-hub-db
+    # If your OIDC provider uses a private CA:
+    # caBundleRef: { name: my-ca, key: ca.crt }
+
+publicPool:
+  auth:
+    provider: oidc
+    issuer: https://idp.example.org       # REPLACE-ME: your OIDC issuer URL
+    existingSecret: public-pool-oidc
+
+platform:
+  ingress:
+    mode: ingress
+    className: ""                         # your IngressClass; empty = cluster default
+    annotations: {}                       # anything your controller needs
+    # hubHost / agentHost default to pool.<baseDomain> / pool-agents.<baseDomain>.
+    tls:
+      existingSecret: public-pool-tls   # covers both host names
+      # Or let cert-manager issue it:
+      # certManager: { enabled: true, issuerRef: { kind: ClusterIssuer, name: REPLACE-ME } }
+
+# Keys live in a bundled OpenBao (ADR-0023). Create its unseal key first:
+#   kubectl -n public-pool create secret generic rp-openbao-unseal --from-file=key=<(openssl rand 32)
+openbao:
+  bundled:
+    unsealKeySecret: rp-openbao-unseal
