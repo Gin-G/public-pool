@@ -1,0 +1,64 @@
+// Public Pool dev environment for GitHub Codespaces: k3s (via k3d) starts
+// with the codespace, so there's a cluster to work with right away, and
+// Claude Code is installed.
+//
+// - k3s: cluster "rp", kubectl context k3d-rp (deploy/codespaces/start-k3s.sh,
+//   every start). The agent image is built from this checkout.
+// - A Public Pool site that joins your hub: set the RP_HUB_URL Codespaces
+//   secret (the hub's agent URL, e.g. https://pool-agents.example.org); the
+//   site is installed on create, or later with deploy/codespaces/setup.sh.
+//   Then deploy/codespaces/join.sh shows the join code to confirm at /join.
+//   Behind NAT with no inbound access, sessions use the hub tunnel.
+// - Claude Code: run `claude` and sign in, or set ANTHROPIC_API_KEY (or
+//   CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`) as a Codespaces secret.
+//   Never put a key in this file. Its settings live in a volume, so they
+//   survive rebuilds.
+//
+// Codespaces secrets read here: RP_HUB_URL, RP_TRUST_ISSUER and
+// RP_TRUST_AUDIENCE (the hub's identity provider and client ID, ADR-0023);
+// optionally RP_HUB_FINGERPRINT
+// (the hub's recovery key fingerprint, shown with your invitation) and
+// RP_IDENTITY_MAP (a StaticIdentityMap; default: automatic uids).
+// The site is the released chart at deploy/codespaces/chart-version (the
+// release workflow keeps it current); RP_CHART_SOURCE=checkout builds this
+// checkout instead.
+{
+  "name": "public-pool",
+  // TODO(verify): pin the base image by digest.
+  "image": "mcr.microsoft.com/devcontainers/base:1-ubuntu-24.04",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {},
+    "ghcr.io/devcontainers/features/kubectl-helm-minikube:1": {
+      "version": "1.35.8",
+      "helm": "4.3.2",
+      "minikube": "none"
+    },
+    "ghcr.io/devcontainers/features/go:1": { "version": "1.27.4" },
+    // Claude Code needs Node; 22+ per its docs (the feature alone would bring 18).
+    "ghcr.io/devcontainers/features/node:1": { "version": "22" },
+    // TODO(verify): the feature tag pins its install script; it installs the
+    // current Claude Code release and auto-updates.
+    "ghcr.io/anthropics/devcontainer-features/claude-code:1.0": {}
+  },
+  "hostRequirements": {
+    "cpus": 4,
+    "memory": "16gb"
+  },
+  "remoteUser": "vscode",
+  "remoteEnv": {
+    "RP_K3S_VERSION": "v1.35.8-k3s1"
+  },
+  "containerEnv": {
+    "CLAUDE_CONFIG_DIR": "/home/vscode/.claude"
+  },
+  "mounts": [
+    "source=claude-code-config-${devcontainerId},target=/home/vscode/.claude,type=volume"
+  ],
+  "postCreateCommand": "git submodule update --init && sudo chown -R vscode:vscode /home/vscode/.claude && bash deploy/codespaces/setup.sh",
+  "postStartCommand": "bash deploy/codespaces/start-k3s.sh",
+  "customizations": {
+    "codespaces": {
+      "openFiles": ["deploy/codespaces/README.md"]
+    }
+  }
+}

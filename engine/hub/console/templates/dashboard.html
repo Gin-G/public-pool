@@ -1,0 +1,397 @@
+{{define "content"}}
+{{$csrf := .Session.CSRF}}
+{{$fresh := .Fresh}}
+{{with .Data}}
+<h1>Pool operator console</h1>
+
+{{with .Alerts}}
+<section class="alerts">
+  <h2>Alerts</h2>
+  <table>
+    <tr><th>When</th><th>What</th><th>Site</th><th>Who</th></tr>
+    {{range .}}<tr><td title="{{ts .At}}">{{ago .At}}</td><td><code>{{.Action}}</code></td><td>{{.Target}}</td><td title="{{.Actor}}">{{.ActorName}}</td></tr>{{end}}
+  </table>
+  <p class="hint"><a href="/?tab=audit&amp;alerts=1">All alerts in the audit log →</a></p>
+</section>
+{{end}}
+
+<nav class="tabs" aria-label="Operator console">
+  <a href="/"{{if eq .Tab "pool"}} aria-current="page"{{end}}>Pool <span class="count">{{len .Sites}}</span></a>
+  <a href="/?tab=requests"{{if eq .Tab "requests"}} aria-current="page"{{end}}>Requests &amp; invitations{{with .Requests}} <span class="count attention">{{len .}}</span>{{end}}</a>
+  <a href="/?tab=people"{{if eq .Tab "people"}} aria-current="page"{{end}}>People{{with .AccessWaiting}} <span class="count attention">{{.}}</span>{{end}}</a>
+  <a href="/?tab=templates"{{if eq .Tab "templates"}} aria-current="page"{{end}}>Templates</a>
+  <a href="/?tab=limits"{{if eq .Tab "limits"}} aria-current="page"{{end}}>Limits</a>
+  <a href="/?tab=maintenance"{{if eq .Tab "maintenance"}} aria-current="page"{{end}}>Maintenance</a>
+  <a href="/?tab=audit"{{if eq .Tab "audit"}} aria-current="page"{{end}}>Audit log</a>
+</nav>
+
+{{if eq .Tab "pool"}}
+<section>
+  <h2>Sites</h2>
+  {{with .Tiles}}
+  <p class="hint">What Public Pool sessions use at each site, against what its Ready nodes hold (or the site's limit for everyone together, when it doesn't report its nodes). Nodes are shared with anything else the cluster runs. Open a site for its details.</p>
+  <ul class="tiles">
+    {{range .}}
+    <li><a class="tile" href="/sites/{{.Site.Name}}">
+      <div class="tile-head"><strong>{{.Site.Name}}</strong> <span class="state {{.Site.State}}">{{.Site.State}}</span> <span class="phase {{.Health}}">{{.Health}}</span></div>
+      {{if .ForeignKey}}<div class="danger"><strong>An unknown hub key was announced to this site.</strong> Open it.</div>{{end}}
+      <div class="gauges">{{range .Gauges}}{{template "gauge" .}}{{end}}</div>
+      <div class="tile-foot hint">{{if .Nodes}}{{.Nodes}} ready node{{if ne .Nodes 1}}s{{end}}{{else}}nodes not reported{{end}}{{with .Site.Contacts}} · {{join . ", "}}{{end}}</div>
+    </a></li>
+    {{end}}
+  </ul>
+  {{else}}<p class="empty">No sites yet. Invite one under <a href="/?tab=requests">Requests &amp; invitations</a>.</p>{{end}}
+</section>
+
+{{else if eq .Tab "people"}}
+{{if not $fresh}}<p class="notice">Changing people's access needs a sign-in from the last {{freshWindow}}, so you'll be signed in again first (usually without a prompt).</p>{{end}}
+{{with .People}}
+{{with .Requests}}
+<section>
+  <h2>Asking for access</h2>
+  <table>
+    <tr><th>Who</th><th>Site</th><th>Note</th><th>Asked</th><th></th></tr>
+    {{range .}}
+    <tr>
+      <td title="{{.Sub}}">{{.Display}}</td>
+      <td><a href="/sites/{{.Site}}">{{.Site}}</a></td>
+      <td>{{.Note}}</td>
+      <td title="{{ts .RequestedAt}}">{{ago .RequestedAt}}</td>
+      <td>
+        <form method="post" action="/access-requests/{{.ID}}/approve" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="/?tab=people"><button type="submit">Approve</button></form>
+        <form method="post" action="/access-requests/{{.ID}}/decline" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="/?tab=people"><button type="submit" class="secondary">Decline</button></form>
+      </td>
+    </tr>
+    {{end}}
+  </table>
+  <p class="hint">Approving makes them a site user there. If a site admin removed someone from their site, only a site admin can add them back.</p>
+</section>
+{{end}}
+
+<section>
+  <h2>Add someone</h2>
+  <form method="post" action="/people" class="stack">
+    <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="/?tab=people">
+    <label>Email (or subject) <input name="who" required maxlength="320" placeholder="researcher@university.edu" autocomplete="off"></label>
+    {{with .Sites}}
+    <fieldset class="choices">
+      <legend>Sites they may launch at (optional)</legend>
+      {{range .}}<label class="check"><input type="checkbox" name="site" value="{{.Name}}"> {{.Name}}</label>{{end}}
+    </fieldset>
+    {{end}}
+    <button type="submit">Add</button>
+  </form>
+  <p class="hint">They become a <strong>member</strong> (they may sign in and ask sites for access) and a <strong>site user</strong> at each site you tick (they may launch sessions there, with that site's templates and sizes). Someone who hasn't signed in yet gets this when they first sign in with that verified email. Change it later with <strong>Manage access</strong>.</p>
+</section>
+
+<section>
+  <h2>People</h2>
+  {{with .People}}
+  <table>
+    <tr><th>Who</th><th>Role</th><th>Sites</th><th>Last seen</th><th></th></tr>
+    {{range .}}
+    <tr>
+      <td><strong>{{.Display}}</strong>{{if and .Name .Email}}<br><span class="hint">{{.Name}}</span>{{end}}{{if eq .Sub $.Session.Sub}} <span class="hint">(you)</span>{{end}}</td>
+      <td>{{if .Suspended}}<span class="state suspended">suspended</span>{{else}}{{$role := .Role}}{{if eq $role "operator"}}<span class="kind invited">hub operator</span>{{else if eq $role "admin"}}<span class="kind request">site admin</span>{{else if eq $role "member"}}<span class="kind local">member</span>{{else}}<span class="hint">no access</span>{{end}}{{end}}</td>
+      <td>{{range .AdminSites}}<a href="/sites/{{.}}">{{.}}</a> <span class="hint">(admin)</span><br>{{end}}{{range .UserSites}}<a href="/sites/{{.}}">{{.}}</a><br>{{end}}{{if not (or .AdminSites .UserSites)}}{{if .Operator}}<span class="hint">every site, as operator</span>{{else}}<span class="hint">none</span>{{end}}{{end}}</td>
+      <td title="{{ts .LastSeen}}">{{ago .LastSeen}}</td>
+      <td><a class="button secondary" href="/people/access?sub={{.Sub}}">Manage access</a></td>
+    </tr>
+    {{end}}
+  </table>
+  {{else}}<p class="empty">Nobody has signed in yet.</p>{{end}}
+  <p class="hint"><strong>Hub operators</strong> run the pool and may launch at every site unless a site's admin removed them. <strong>Site admins</strong> may launch at their sites and decide who else may. <strong>Members</strong> may sign in, and launch at the sites listed for them. There can be any number of each.</p>
+</section>
+
+{{with .Pending}}
+<section>
+  <h2>Waiting for a first sign-in</h2>
+  <table>
+    <tr><th>Email</th><th>Gets</th><th>Added by</th><th>Expires</th><th></th></tr>
+    {{range .}}
+    <tr>
+      <td>{{.Email}}</td>
+      <td>{{if eq .Role "member"}}member{{else}}{{if eq .Role "admin"}}site admin{{else}}site user{{end}} at <a href="/sites/{{.Site}}">{{.Site}}</a>{{end}}</td>
+      <td>{{.AddedBy}}</td>
+      <td title="{{ts .ExpiresAt}}">{{until .ExpiresAt}}</td>
+      <td><form method="post" action="/access/pending/{{.ID}}/cancel"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="/?tab=people"><button type="submit" class="secondary">Withdraw</button></form></td>
+    </tr>
+    {{end}}
+  </table>
+</section>
+{{end}}
+{{end}}
+
+{{else if eq .Tab "templates"}}
+{{if not $fresh}}<p class="notice">Changing templates needs a sign-in from the last {{freshWindow}}, so you'll be signed in again first (usually without a prompt).</p>{{end}}
+{{with .Templates}}
+{{$kinds := .Kinds}}{{$used := .UsedAt}}{{$other := .OtherVersions}}
+{{with .Suggestions}}
+<section>
+  <h2>Suggested changes <span class="count attention">{{len .}}</span></h2>
+  <p class="hint">Site admins' suggestions for the catalog. Merging saves the change as if you had made it; a new template starts off. Check the image first: it's what every site offering the template will run.</p>
+  {{range .}}
+  <details class="template-card" open>
+    <summary><strong>{{.Template.Title}}</strong> <span class="hint">{{.Template.Name}} · from {{.ByName}} at {{.Site}}, {{ago .CreatedAt}}</span> {{if .Current}}<span class="state pending">change</span>{{else}}<span class="state active">new</span>{{end}}</summary>
+    {{with .Note}}<p>“{{.}}”</p>{{end}}
+    <table>
+      <tr><th></th><th>Now</th><th>Suggested</th></tr>
+      {{$cur := .Current}}
+      <tr><td>Kind</td><td>{{if $cur}}{{$cur.Kind}}{{else}}—{{end}}</td><td>{{.Template.Kind}}</td></tr>
+      <tr><td>Image</td><td>{{if $cur}}<code class="fp">{{$cur.Image}}</code>{{else}}—{{end}}</td><td><code class="fp">{{.Template.Image}}</code></td></tr>
+      <tr><td>Title</td><td>{{if $cur}}{{$cur.Title}}{{else}}—{{end}}</td><td>{{.Template.Title}}</td></tr>
+      <tr><td>Description</td><td>{{if $cur}}{{$cur.Description}}{{else}}—{{end}}</td><td>{{.Template.Description}}</td></tr>
+    </table>
+    <div class="actions-row">
+      <form method="post" action="/template-suggestions/{{.ID}}/merge" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input name="note" placeholder="Note (optional)" maxlength="1000"> <button type="submit">Merge</button></form>
+      <form method="post" action="/template-suggestions/{{.ID}}/decline" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input name="note" placeholder="Why (optional)" maxlength="1000"> <button type="submit" class="secondary">Decline</button></form>
+    </div>
+  </details>
+  {{end}}
+</section>
+{{end}}
+<section>
+  <h2>Official templates</h2>
+  <p class="hint">These come with this hub's release, with pinned images and their icons; upgrading the hub upgrades them. Turn on the ones this pool should offer. Each site's admins can still turn templates off at their site and choose its sizes, and a site runs only the kinds its agent supports, from the image registries it allows.</p>
+  <ul class="template-list">
+  {{range .Templates}}{{if .Official}}
+    <li class="template-row">
+      {{template "template-icon" .}}
+      <div class="what"><strong>{{.Title}}</strong> {{if .Enabled}}<span class="state active">on</span>{{else}}<span class="state suspended">off</span>{{end}}<br>
+        <span class="hint">{{.Description}} · <code class="fp">{{.Image}}</code><br>{{with index $used .Name}}launchable at {{join . ", "}}{{else}}no site offers it right now{{end}}</span>{{template "other-versions" index $other .Name}}</div>
+      <form method="post" action="/templates/{{.Name}}/enabled">
+        <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="enabled" value="{{if .Enabled}}0{{else}}1{{end}}">
+        <button type="submit"{{if .Enabled}} class="secondary"{{end}}>{{if .Enabled}}Turn off{{else}}Turn on{{end}}</button>
+      </form>
+    </li>
+  {{end}}{{end}}
+  </ul>
+</section>
+
+<section>
+  <h2>Your templates</h2>
+  <p class="hint">Templates this pool adds: any image that runs as one of the kinds sites support, pinned by digest so every site runs exactly the image you chose, with an icon of your own.</p>
+  {{if not .HasCustom}}<p class="empty">None yet. Add one below.</p>{{end}}
+  {{range .Templates}}{{if not .Official}}
+  <details class="template-card">
+    <summary>{{template "template-icon" .}} <strong>{{.Title}}</strong> <span class="hint">{{.Name}} · {{.Kind}}</span> {{if .Enabled}}<span class="state active">on</span>{{else}}<span class="state suspended">off</span>{{end}}
+      <span class="hint">· {{with index $used .Name}}launchable at {{join . ", "}}{{else}}no site offers it right now{{end}}</span>{{template "other-versions" index $other .Name}}</summary>
+    <form method="post" action="/templates/{{.Name}}" class="stack" enctype="multipart/form-data">
+      <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="/?tab=templates">
+      <label>Title <input name="title" value="{{.Title}}" required maxlength="80"></label>
+      <label>Description <input name="description" value="{{.Description}}" maxlength="500"></label>
+      <label>Kind
+        <select name="kind">{{$k := .Kind}}{{range $kinds}}<option value="{{.}}"{{if eq . $k}} selected{{end}}>{{.}}</option>{{end}}</select>
+      </label>
+      <label>Image, pinned by digest (registry/repository:tag@sha256:…) <input name="image" value="{{.Image}}" required maxlength="300" spellcheck="false"></label>
+      <label>Icon (PNG or JPEG, up to 256 KB; leave empty to keep {{if .Icon}}the current one{{else}}none{{end}}) <input type="file" name="icon" accept="image/png,image/jpeg"></label>
+      <label class="check"><input type="checkbox" name="enabled" value="1"{{if .Enabled}} checked{{end}}> On: sites may offer it</label>
+      <button type="submit">Save</button>
+    </form>
+    <div class="actions-row">
+      {{if .Icon}}<form method="post" action="/templates/{{.Name}}/icon/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="secondary">Remove icon</button></form>{{end}}
+      <form method="post" action="/templates/{{.Name}}/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="danger">Delete</button></form>
+    </div>
+    <p class="hint">Deleting keeps sessions already running. Last changed {{ago .UpdatedAt}} by {{.UpdatedBy}}.</p>
+  </details>
+  {{end}}{{end}}
+</section>
+
+<section>
+  <h2>Add a template</h2>
+  <form method="post" action="/templates" class="stack" enctype="multipart/form-data">
+    <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="/?tab=templates">
+    <label>Name <input name="name" required pattern="[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?" placeholder="pytorch-notebook" autocomplete="off"></label>
+    <label>Title <input name="title" required maxlength="80" placeholder="PyTorch notebook"></label>
+    <label>Description (optional) <input name="description" maxlength="500" placeholder="JupyterLab with PyTorch and CUDA"></label>
+    <label>Kind (how a site's agent runs it)
+      <select name="kind" required>{{range $kinds}}<option value="{{.}}">{{.}}</option>{{end}}</select>
+    </label>
+    <label>Image, pinned by digest <input name="image" required maxlength="300" spellcheck="false" placeholder="quay.io/jupyter/pytorch-notebook:2026-11-03@sha256:…"></label>
+    <label>Icon (optional: PNG or JPEG, up to 256 KB; a square around 128-256 px looks best) <input type="file" name="icon" accept="image/png,image/jpeg"></label>
+    <input type="hidden" name="enabled" value="1">
+    <button type="submit">Add</button>
+  </form>
+  <p class="hint">The kind is how a site's agent starts the image: its command, port, and how it's served under the session's address (with its own login off, since the hub signs people in). The image must work as its kind: a Jupyter image for <code>jupyterlab</code>, an image with ttyd and bash for <code>terminal</code>, a code-server image for <code>codeServer</code>.</p>
+</section>
+{{end}}
+
+{{else if eq .Tab "limits"}}
+{{if not $fresh}}<p class="notice">Changing limits needs a sign-in from the last {{freshWindow}}, so you'll be signed in again first (usually without a prompt).</p>{{end}}
+<section>
+  <h2>Limits across the pool</h2>
+  <p class="hint">What one person may use at a time across every site together: concurrent sessions, and the CPU, memory and GPUs of those sessions. Blank means no limit. Each site's admins also set limits for their own site (on the site's page); a launch must fit all of them. With nothing set at a site, a person gets that site's sessions per person (2 by default) and no GPUs there.</p>
+  <table>
+    <tr><th>Who</th><th>Sessions</th><th>CPU</th><th>Memory</th><th>GPUs</th><th>Set by</th></tr>
+    {{range .Limits}}<tr><td>{{if .Sub}}<span title="{{.Sub}}">{{.Who}}</span>{{else}}<strong>Everyone (default)</strong>{{end}}</td><td>{{count .MaxSessions}}</td><td>{{or .MaxCPU "—"}}</td><td>{{or .MaxMemory "—"}}</td><td>{{count .MaxGPUs}}</td><td>{{.UpdatedBy}} <span class="hint">{{ago .UpdatedAt}}</span></td></tr>
+    {{else}}<tr><td colspan="6" class="empty">No pool-wide limits.</td></tr>{{end}}
+  </table>
+</section>
+<section>
+  <h2>Set limits</h2>
+  <form method="post" action="/limits" class="inline">
+    <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="/?tab=limits">
+    <label class="grow">For (email or subject; blank = everyone's default) <input name="who" maxlength="320" autocomplete="off"></label>
+      <label>Sessions <input name="sessions" type="number" min="0" size="4" placeholder="no limit"></label>
+      <label>CPU <input name="cpu" size="6" placeholder="no limit"></label>
+      <label>Memory <input name="memory" size="7" placeholder="no limit"></label>
+      <label>GPUs <input name="gpus" type="number" min="0" size="4" placeholder="no limit"></label>
+    <button type="submit">Save</button>
+  </form>
+  <p class="hint">Saving the same person (or the default) again replaces their limits; saving all blank removes them.</p>
+</section>
+<section>
+  <h2>Session timeouts</h2>
+  <p class="hint">The pool's default for every site: a session stops after sitting idle this long (nothing sent from the browser: no typing, clicks or cells run; a computation left running in a closed tab counts as idle), and after running this long in all, whatever it's doing. Each site's admins can set their own on the site's Limits tab, and a site's own chart can cap them; each site's agent enforces them. Changes apply to sessions launched from then on.</p>
+  {{with .Timeouts}}
+  <dl class="fields">
+    <dt>Idle</dt><dd><strong>{{if .Set.Idle}}{{timeoutPtr .Set.Idle}}{{else}}{{timeout .Default.Idle}}{{end}}</strong> <span class="hint">{{if .Set.Idle}}set by {{.Set.UpdatedBy}} {{ago .Set.UpdatedAt}}{{else}}the hub's built-in default (engine.hub.sessionTimeouts){{end}}</span></dd>
+    <dt>Longest run</dt><dd><strong>{{if .Set.MaxLifetime}}{{timeoutPtr .Set.MaxLifetime}}{{else}}{{timeout .Default.MaxLifetime}}{{end}}</strong> <span class="hint">{{if .Set.MaxLifetime}}set by {{.Set.UpdatedBy}} {{ago .Set.UpdatedAt}}{{else}}the hub's built-in default (engine.hub.sessionTimeouts){{end}}</span></dd>
+  </dl>
+  <form method="post" action="/timeouts" class="inline">
+    <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="/?tab=limits">
+    <label>Idle <input name="idle" size="7" value="{{timeoutPtr .Set.Idle}}" placeholder="{{timeout .Default.Idle}}"></label>
+    <label>Longest run <input name="max_lifetime" size="7" value="{{timeoutPtr .Set.MaxLifetime}}" placeholder="{{timeout .Default.MaxLifetime}}"></label>
+    <button type="submit">Save</button>
+  </form>
+  <p class="hint">A length such as 90m, 2h or 7d; 0 for no limit; blank for the hub's built-in default. Idle at least 5m, longest run at least 15m.</p>
+  {{end}}
+</section>
+
+{{else if eq .Tab "maintenance"}}
+{{if not $fresh}}<p class="notice">Scheduling maintenance needs a sign-in from the last {{freshWindow}}, so you'll be signed in again first (usually without a prompt).</p>{{end}}
+<section>
+  <h2>Maintenance</h2>
+  <p class="hint">Every window in the pool, open ones first. A pool-wide notice shows at the top of every hub page for everyone signed in, for example before a hub upgrade (sessions keep running while the hub restarts; only their connection through the hub drops). To cordon or drain a site, use the Maintenance tab on <a href="/">that site's page</a>. Windows you set as an operator can't be ended by the site's admins.</p>
+  {{template "windows-table" (dict "Windows" .Windows "Now" $.Now "CSRF" $csrf "Return" "/?tab=maintenance" "Operator" true "ShowSite" true)}}
+</section>
+<section>
+  <h2>Post a pool-wide notice</h2>
+  <form method="post" action="/maintenance" class="inline">
+    <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="/?tab=maintenance">
+    <input type="hidden" name="action" value="notice">
+    <label class="grow">Message <input name="message" required maxlength="500" placeholder="The hub restarts for an upgrade; open sessions reconnect in a few minutes"></label>
+    <label>Starts in <input name="starts_in" type="number" min="0" value="0" size="5"> min <span class="hint">(0 = now)</span></label>
+    <label>or at <input name="starts_at" type="datetime-local"> <span class="hint">UTC</span></label>
+    <label>Lasts <input name="duration" type="number" min="1" size="5"> min <span class="hint">(empty: until you end it)</span></label>
+    <button type="submit">Post notice</button>
+  </form>
+</section>
+
+{{else if eq .Tab "audit"}}
+{{with .Audit}}
+<section>
+  <h2>Audit log</h2>
+  <form method="get" action="/" class="inline filters">
+    <input type="hidden" name="tab" value="audit">
+    <label>Site <input name="site" value="{{.Site}}" placeholder="all sites" autocomplete="off"></label>
+    <label class="check"><input type="checkbox" name="alerts" value="1"{{if .AlertsOnly}} checked{{end}}> Alerts only</label>
+    <button type="submit" class="secondary">Filter</button>
+    {{if or .Site .AlertsOnly}}<a href="/?tab=audit">Clear</a>{{end}}
+  </form>
+  {{with .Records}}
+  <table class="audit">
+    <tr><th>When</th><th>Action</th><th>Site</th><th>Who</th><th>Details</th></tr>
+    {{range .}}
+    <tr{{if .Alert}} class="alert-row"{{end}}>
+      <td title="{{ts .At}}">{{ts .At}}</td>
+      <td><code>{{.Action}}</code></td>
+      <td>{{with .Target}}<a href="/?tab=audit&amp;site={{.}}">{{.}}</a>{{end}}</td>
+      <td title="{{.Actor}}">{{.ActorName}}</td>
+      <td class="detail">{{range .Details}}<span{{with .Raw}} title="{{.}}"{{end}}><b>{{.Key}}</b> {{.Value}}</span> {{end}}</td>
+    </tr>
+    {{end}}
+  </table>
+  {{else}}<p class="empty">Nothing recorded{{if or .Site .AlertsOnly}} for this filter{{end}}.</p>{{end}}
+  {{if .Next}}<p class="pager"><a class="button secondary" href="/?tab=audit{{with .Site}}&amp;site={{.}}{{end}}{{if .AlertsOnly}}&amp;alerts=1{{end}}&amp;before={{.Next}}">Older →</a></p>{{end}}
+</section>
+{{end}}
+
+{{else}}
+{{if not $fresh}}<p class="notice">Approving or inviting needs a sign-in from the last {{freshWindow}}, so you'll be signed in again first (usually without a prompt).</p>{{end}}
+
+<section>
+  <h2>Requests</h2>
+  {{with .Requests}}
+  <table>
+    <tr><th></th><th>Site</th><th>From</th><th>Details</th><th>Asked</th><th></th></tr>
+    {{range .}}
+    {{if .Join}}{{with .Join}}
+    <tr>
+      <td>{{if .Local}}<span class="kind local">This hub</span>{{else}}<span class="kind invited">Invited</span>{{end}}</td>
+      <td><strong>{{.SiteName}}</strong></td>
+      <td>{{if .Local}}this hub's own cluster{{else}}{{.ConfirmedBy}}{{end}}</td>
+      <td>{{with .Preflight}}preflight <span class="phase {{.Phase}}">{{.Phase}}</span>{{else}}<span class="hint">waiting for approval</span>{{end}}</td>
+      <td title="{{ts .RequestedAt}}">{{ago .RequestedAt}}</td>
+      <td><a class="button" href="/requests/{{.ID}}">Review</a></td>
+    </tr>
+    {{end}}{{else}}{{with .Hosting}}
+    <tr>
+      <td><span class="kind request">Request</span></td>
+      <td><strong>{{.SiteName}}</strong></td>
+      <td>{{.Requester}}</td>
+      <td>{{.Organization}}{{if and .Organization .Note}} · {{end}}{{.Note}}</td>
+      <td title="{{ts .RequestedAt}}">{{ago .RequestedAt}}</td>
+      <td>
+        <form method="post" action="/hosting-requests/{{.ID}}/approve" class="inline">
+          <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="/?tab=requests">
+          <select name="ttl" aria-label="Invitation good for">
+            <option value="24h">24 hours</option><option value="72h">3 days</option><option value="168h" selected>7 days</option>
+          </select>
+          <button type="submit">Invite</button>
+        </form>
+        <form method="post" action="/hosting-requests/{{.ID}}/decline">
+          <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="/?tab=requests">
+          <button type="submit" class="secondary">Decline</button>
+        </form>
+      </td>
+    </tr>
+    {{end}}{{end}}
+    {{end}}
+  </table>
+  {{else}}
+  <p class="empty">No active requests.</p>
+  {{end}}
+</section>
+
+<section>
+  <h2>Invite a new cluster</h2>
+  <form method="post" action="/invitations" class="inline">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <input type="hidden" name="return" value="/?tab=requests">
+    <label>Site name <input name="site" required pattern="[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?" placeholder="uni-hpc1" autocomplete="off"></label>
+    <label class="grow">Email (or subject) <input name="owner" required maxlength="320" placeholder="admin@university.edu" autocomplete="off"></label>
+    <label>Good for
+      <select name="ttl">
+        <option value="1h">1 hour</option>
+        <option value="24h" selected>24 hours</option>
+        <option value="72h">3 days</option>
+        <option value="168h">7 days</option>
+      </select>
+    </label>
+    <label class="grow">Note (optional) <input name="note" maxlength="500"></label>
+    <button type="submit">Invite</button>
+  </form>
+</section>
+
+<section>
+  <h2>Open invitations</h2>
+  {{with .Invitations}}
+  <table>
+    <tr><th>Site</th><th>For</th><th>Expires</th><th>Note</th><th></th></tr>
+    {{range .}}
+    <tr>
+      <td><a href="/invitations/{{.ID}}"><strong>{{.SiteName}}</strong></a></td>
+      <td>{{.Owner}}{{if not .Claimed}} <span class="hint">(not signed in yet)</span>{{end}}</td>
+      <td title="{{ts .ExpiresAt}}">{{until .ExpiresAt}}</td>
+      <td>{{.Note}}</td>
+      <td><form method="post" action="/invitations/{{.ID}}/revoke"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="/?tab=requests"><button type="submit" class="secondary">Revoke</button></form></td>
+    </tr>
+    {{end}}
+  </table>
+  {{else}}<p class="empty">No open invitations.</p>{{end}}
+</section>
+
+{{end}}
+{{end}}
+{{end}}

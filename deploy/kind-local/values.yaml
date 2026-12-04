@@ -1,0 +1,27 @@
+# Overrides on top of deploy/k3s-local/values.yaml for the throwaway kind
+# cluster (deploy/kind-local/e2e.sh): other host names, images loaded straight
+# into the node, Traefik installed by e2e.sh, and no NetworkPolicy gate
+# (whether kind's network plugin enforces policies isn't what this tests).
+global:
+  baseDomain: kind.localhost
+images:
+  hub:   { repository: localhost/public-pool-hub,   tag: e2e, pullPolicy: Never }
+  agent: { repository: localhost/public-pool-agent, tag: e2e, pullPolicy: Never }
+  services: { repository: localhost/public-pool-services, tag: e2e, pullPolicy: Never }
+engine:
+  hub:
+    publicURL: https://pool.kind.localhost
+  site:
+    hubURL: https://pool-agents.kind.localhost
+publicPool:
+  auth:
+    issuer: https://dex.kind.localhost
+platform:
+  networkPolicy:
+    enabled: false
+
+# Keys live in a bundled OpenBao (ADR-0023). Create its unseal key first:
+#   kubectl -n public-pool create secret generic rp-openbao-unseal --from-file=key=<(openssl rand 32)
+openbao:
+  bundled:
+    unsealKeySecret: rp-openbao-unseal

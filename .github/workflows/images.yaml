@@ -1,0 +1,44 @@
+# Images: on every push to main, build the hub, agent, and services images and push them
+# to GitHub Container Registry, tagged sha-<12 hex> (never `latest`; the chart refuses it).
+# Releases (v* tags) build their own images: release.yaml.
+#
+# Pushes with the workflow's own GITHUB_TOKEN (packages: write); no secrets to configure.
+# Images: ghcr.io/<owner>/public-pool-{hub,agent,services}, linux/amd64 + linux/arm64.
+# Every action is pinned by commit SHA; images are signed with cosign, keyless
+# (ADR-0027 §6).
+name: images
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write   # push to ghcr.io
+  id-token: write   # keyless image signing (Sigstore)
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, submodules: true }
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        with: { cosign-release: v3.1.4 }
+      - name: Log in to ghcr.io
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "IMAGE_PREFIX=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+          echo "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+      - name: Build and push
+        run: |
+          sha="${GITHUB_SHA::12}"
+          .github/scripts/build-images.sh "0.1.0-dev+${sha}" "${RUNNER_TEMP}/images.txt" "sha-${sha}"
+          while read -r component repo digest; do
+            cosign sign --yes "${repo}@${digest}"
+          done < "${RUNNER_TEMP}/images.txt"
+      - name: Log out
+        if: always()
+        run: docker logout ghcr.io || true

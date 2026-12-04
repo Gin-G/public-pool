@@ -1,0 +1,89 @@
+# Lint: YAML, Markdown, Go, Python.
+# Action versions are pinned by tag. TODO: pin every action by commit SHA.
+name: lint
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  yaml-markdown:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, submodules: true }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.12" }
+      - name: yamllint
+        run: |
+          pip install yamllint==1.38.0
+          # The chart and examples are linted in the install repository (submodule install/).
+          yamllint -d '{extends: relaxed, rules: {line-length: disable}, ignore: ["install/", "charts/", "examples/"]}' .
+      - uses: DavidAnson/markdownlint-cli2-action@696eb3f2509270d7b882d2aa68347bc676e7af34 # v25.0.0
+        with:
+          globs: "**/*.md"
+
+  go:
+    runs-on: ubuntu-24.04
+    # Hub tests run against a real Postgres (engine/hub/store/storetest).
+    services:
+      postgres:
+        image: docker.io/library/postgres:18.6
+        env: { POSTGRES_PASSWORD: test, POSTGRES_DB: rp }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, submodules: true }
+      - id: check
+        run: if [ -f go.mod ]; then echo "present=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: steps.check.outputs.present == 'true'
+        with: { go-version-file: go.mod }
+      - name: gofmt
+        if: steps.check.outputs.present == 'true'
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: go vet
+        if: steps.check.outputs.present == 'true'
+        run: go vet ./...
+      - name: go test
+        if: steps.check.outputs.present == 'true'
+        env:
+          RP_TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/rp
+        # -p 1: the Postgres tests share one database and reset it per test.
+        run: go test -p 1 ./...
+      - name: engine must not import product
+        if: steps.check.outputs.present == 'true'
+        # ADR-0001. TODO: replace with golangci-lint depguard rule (golangci-lint v2.15.0)
+        # once there is real Go code; this grep is a stand-in.
+        run: |
+          if grep -rn --include='*.go' '"github.com/Gin-G/public-pool-src/product' engine/; then
+            echo "engine/ imports product/ (forbidden by ADR-0001)"; exit 1
+          fi
+
+  pins:
+    # Actions by commit SHA, images by digest, Python deps by hash (ADR-0027 §6).
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, submodules: true }
+      - run: python3 .github/scripts/check-pins.py
+
+  python:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, submodules: true }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.12" }
+      - name: ruff
+        run: |
+          pip install ruff==0.17.5
+          if git ls-files '*.py' | grep -q .; then ruff check . && ruff format --check .; else echo "no Python files"; fi
+      - name: pytest (product services)
+        working-directory: product
+        run: |
+          pip install -e '.[dev]'
+          python -m pytest -q

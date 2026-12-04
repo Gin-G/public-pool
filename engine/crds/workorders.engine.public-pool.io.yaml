@@ -1,0 +1,96 @@
+# Public Pool — WorkOrder CRD (engine). Phase 0: schema only.
+# A work order pulled from the hub, signature-verified and accepted by local
+# policy, materialized by the agent. Spec is immutable. The payload is opaque to
+# the engine; product controllers handle it by payloadType (e.g. session.v1).
+# Signing details: ADR-0002. Packaging: ADR-0010.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: workorders.engine.public-pool.io
+  labels:
+    app.kubernetes.io/part-of: public-pool
+spec:
+  group: engine.public-pool.io
+  scope: Namespaced
+  names:
+    kind: WorkOrder
+    listKind: WorkOrderList
+    plural: workorders
+    singular: workorder
+    shortNames: [wo]
+    categories: [public-pool]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - { name: Type, type: string, jsonPath: .spec.payloadType }
+        - { name: Phase, type: string, jsonPath: .status.phase }
+        - { name: Reason, type: string, jsonPath: .status.reason }
+        - { name: Expires, type: date, jsonPath: .spec.expiresAt }
+        - { name: Age, type: date, jsonPath: .metadata.creationTimestamp }
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            apiVersion: { type: string }
+            kind: { type: string }
+            metadata: { type: object }
+            spec:
+              type: object
+              x-kubernetes-validations:
+                - rule: self == oldSelf
+                  message: WorkOrder spec is immutable
+              required: [orderId, audience, issuer, issuedAt, expiresAt, payloadType, payload, signature]
+              properties:
+                orderId: { type: string, description: "Hub work-order ID (replay-cache key)" }
+                issuer: { type: string }
+                audience: { type: string, description: "Must equal this site's name" }
+                issuedAt: { type: string, format: date-time }
+                notBefore: { type: string, format: date-time }
+                expiresAt: { type: string, format: date-time }
+                payloadType:
+                  type: string
+                  pattern: '^[a-z][a-z0-9-]*\.v[0-9]+$'
+                payload:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                  description: Opaque to the engine; validated by the product handler for payloadType.
+                signature:
+                  type: string
+                  description: Detached JWS as received (kept for audit/re-verification). TODO(ADR-0002).
+                keyId: { type: string }
+            status:
+              type: object
+              properties:
+                phase:
+                  type: string
+                  enum: [Accepted, Rejected, Running, Succeeded, Failed, Stopped, Lost]
+                reason: { type: string, description: "Machine-readable reason code" }
+                message: { type: string }
+                handlerRef:
+                  type: object
+                  description: Object created by the product handler (e.g. a Session).
+                  properties:
+                    apiVersion: { type: string }
+                    kind: { type: string }
+                    namespace: { type: string }
+                    name: { type: string }
+                lastReported: { type: string, format: date-time }
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required: [type, status, lastTransitionTime, reason, message]
+                    properties:
+                      type: { type: string }
+                      status: { type: string, enum: ["True", "False", "Unknown"] }
+                      observedGeneration: { type: integer, format: int64 }
+                      lastTransitionTime: { type: string, format: date-time }
+                      reason: { type: string }
+                      message: { type: string }
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [type]

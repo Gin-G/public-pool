@@ -1,0 +1,8 @@
+.git
+bin/
+dist/
+docs/
+deploy/
+charts/
+examples/
+**/*_test.go

@@ -1,0 +1,124 @@
+# Public Pool — SiteOffer CRD (engine). Phase 0: schema only.
+# What this site offers right now. Written by the agent from site values and
+# preflight results; the hub sees a projection (engine API publishOffer).
+# Packaging/upgrade of CRDs: ADR-0010.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: siteoffers.engine.public-pool.io
+  labels:
+    app.kubernetes.io/part-of: public-pool
+spec:
+  group: engine.public-pool.io
+  scope: Namespaced
+  names:
+    kind: SiteOffer
+    listKind: SiteOfferList
+    plural: siteoffers
+    singular: siteoffer
+    categories: [public-pool]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - { name: Site, type: string, jsonPath: .spec.siteName }
+        - { name: Draining, type: boolean, jsonPath: .spec.draining }
+        - { name: Ready, type: string, jsonPath: '.status.conditions[?(@.type=="Ready")].status' }
+        - { name: Published, type: date, jsonPath: .status.lastPublished }
+        - { name: Age, type: date, jsonPath: .metadata.creationTimestamp }
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            apiVersion: { type: string }
+            kind: { type: string }
+            metadata: { type: object }
+            spec:
+              type: object
+              description: Desired offer, rendered from chart values (engine.site.*).
+              required: [siteName, flavors]
+              properties:
+                siteName:
+                  type: string
+                  pattern: '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'
+                draining:
+                  type: boolean
+                  default: false
+                  description: Stop accepting new work orders; running workloads continue.
+                maxSessions: { type: integer, minimum: 0 }
+                maxSessionsPerUser: { type: integer, minimum: 0 }
+                flavors:
+                  type: array
+                  maxItems: 32
+                  items:
+                    type: object
+                    required: [name, cpu, memory]
+                    properties:
+                      name: { type: string, pattern: '^[a-z0-9-]{1,32}$' }
+                      cpu: { x-kubernetes-int-or-string: true, anyOf: [{ type: integer }, { type: string }] }
+                      memory: { x-kubernetes-int-or-string: true, anyOf: [{ type: integer }, { type: string }] }
+                      ephemeralStorage: { x-kubernetes-int-or-string: true, anyOf: [{ type: integer }, { type: string }] }
+                      gpu:
+                        type: object
+                        properties:
+                          count: { type: integer, minimum: 0 }
+                          resourceName: { type: string }
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [name]
+                capabilities:
+                  type: array
+                  description: |
+                    Capabilities the site WANTS to offer (product-defined labels,
+                    e.g. interface/terminal). Only those whose preflight passed
+                    appear in status.advertisedCapabilities.
+                  items: { type: string }
+                  x-kubernetes-list-type: set
+                labels:
+                  type: object
+                  additionalProperties: { type: string }
+            status:
+              type: object
+              properties:
+                observedGeneration: { type: integer, format: int64 }
+                advertisedCapabilities:
+                  type: array
+                  items: { type: string }
+                  x-kubernetes-list-type: set
+                advertisedFlavors:
+                  type: array
+                  items: { type: string }
+                  x-kubernetes-list-type: set
+                activeSessions: { type: integer }
+                lastPublished: { type: string, format: date-time }
+                preflight:
+                  type: array
+                  description: Per-check results (docs/preflight.md).
+                  items:
+                    type: object
+                    required: [id, result]
+                    properties:
+                      id: { type: string }
+                      result: { type: string, enum: [pass, warn, fail, skipped] }
+                      reason: { type: string }
+                      message: { type: string }
+                      lastRun: { type: string, format: date-time }
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [id]
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required: [type, status, lastTransitionTime, reason, message]
+                    properties:
+                      type: { type: string }
+                      status: { type: string, enum: ["True", "False", "Unknown"] }
+                      observedGeneration: { type: integer, format: int64 }
+                      lastTransitionTime: { type: string, format: date-time }
+                      reason: { type: string }
+                      message: { type: string }
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [type]

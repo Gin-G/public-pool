@@ -1,0 +1,52 @@
+# Schemas: OpenAPI specs, CRDs, and the chart's values.schema.json.
+# TODO: pin every action by commit SHA.
+name: schemas
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  openapi:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, submodules: true }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: "22" }
+      - name: Lint OpenAPI specs
+        run: |
+          for spec in engine/api/openapi.yaml product/api/openapi.yaml; do
+            test -f "$spec" || { echo "missing $spec"; exit 1; }
+            npx --yes @redocly/cli@2.79.0 lint "$spec"
+          done
+
+  api-authz:
+    # ADR-0012: every operation must declare roles + listener and match docs/security/authz-matrix.md.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, submodules: true }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.12" }
+      - run: pip install pyyaml==6.0.3
+      - run: python .github/scripts/check-api-authz.py
+
+  crds:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, submodules: true }
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with: { go-version-file: go.mod }
+      # kubeconform can't check CRDs (no published schema for the CRD kind).
+      # This runs the API server's own CRD validation offline, including the
+      # structural-schema rules a JSON-schema lint would miss.
+      - name: Validate CRD manifests
+        run: go test ./engine/crds/
+      - name: CRD API groups follow ADR-0001
+        run: |
+          ! grep -L 'group: engine.public-pool.io' engine/crds/*.yaml | grep .
+          ! grep -L 'group: public-pool.io' product/crds/*.yaml | grep .
+

@@ -1,0 +1,70 @@
+# Public Pool on a local single-node k3s, as hub+site (deploy/k3s-local/README.md).
+#
+# The hub and a site in one release: the site joins its own hub through the
+# same invitation + approval flow as any other site (no shortcut).
+# k3s ships local-path storage (default class), Traefik (default IngressClass),
+# and kube-router NetworkPolicy enforcement, so no class names are needed.
+#
+# Prerequisites created by hub-setup.sh: TLS secret + CA ConfigMap for
+# *.k3s.localhost, the Dex OIDC client secret, the recovery public key, the
+# CloudNativePG operator (installed on its own, not via dependencies.postgres),
+# the identity map, and images in the local registry.
+role: hub+site
+global:
+  clusterName: k3s-local
+  baseDomain: k3s.localhost
+namespaces:
+  system: public-pool
+images:
+  hub:   { repository: localhost:5000/public-pool-hub,   tag: dev, pullPolicy: Always }
+  agent: { repository: localhost:5000/public-pool-agent, tag: dev, pullPolicy: Always }
+  services: { repository: localhost:5000/public-pool-services, tag: dev, pullPolicy: Always }
+engine:
+  hub:
+    publicURL: https://pool.k3s.localhost
+    displayName: Public Pool (k3s-local)
+    # Invitation emails go to Mailpit (mail.yaml); read them at https://mail.k3s.localhost.
+    email:
+      enabled: true
+      from: "Public Pool (k3s-local) <public-pool@k3s.localhost>"
+      smtp: { host: mailpit.rp-dev-mail.svc.cluster.local, port: 1025, tls: none }
+    # operator@example.org in Dex (deploy/k3s-local/dex.yaml).
+    bootstrapOperators: [Cg1ycC1vcGVyYXRvci0xEgVsb2NhbA]
+    database:
+      mode: bundled
+      bundled: { size: 1Gi }
+    signing:
+      recoveryPublicKeyRef: { name: rp-recovery, key: recovery.pub }
+    caBundleRef: { name: k3s-local-ca, key: ca.crt }   # to trust Dex's certificate
+  site:
+    name: k3s-local
+    # One small size, so test sessions fit a laptop node.
+    capacity:
+      maxSessionsPerUser: 2
+      flavors:
+        - { name: small, cpu: "1", memory: 2Gi, ephemeralStorage: 5Gi }
+    hubURL: https://pool-agents.k3s.localhost
+    hubCABundleRef: { name: k3s-local-ca, key: ca.crt }
+publicPool:
+  auth:
+    provider: oidc
+    issuer: https://dex.k3s.localhost
+    existingSecret: hub-oidc
+  identityMapping:
+    provider: static
+    static:
+      ref: { kind: ConfigMap, name: identity-map, key: map.yaml }
+platform:
+  ingress:
+    tls:
+      existingSecret: k3s-local-tls
+  networkPolicy:
+    # Only k3s's Traefik reaches the hub and portal (ADR-0028 §5).
+    components:
+      ingressController: { namespace: kube-system, podLabels: { app.kubernetes.io/name: traefik } }
+
+# Keys live in a bundled OpenBao (ADR-0023). Create its unseal key first:
+#   kubectl -n public-pool create secret generic rp-openbao-unseal --from-file=key=<(openssl rand 32)
+openbao:
+  bundled:
+    unsealKeySecret: rp-openbao-unseal

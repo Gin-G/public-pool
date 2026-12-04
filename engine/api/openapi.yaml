@@ -1,0 +1,1256 @@
+# Public Pool — engine API (DRAFT). Implemented so far (agent listener):
+# startDeviceEnrollment, getDeviceEnrollment, getEnrollmentStatus. Hosting
+# requests, invitations, device confirmation, and approval are served by the
+# hub console (engine/hub/console, ADR-0014); their JSON forms below are for
+# the operator CLI, which is not built yet.
+#
+# Generic "pool of Kubernetes clusters" API: invitations, enrollment, sites,
+# offers, published resources, signed work orders, placement, signing keys, tunnel.
+# Contains no research-specific concepts (datasets, identity mapping, sessions);
+# those live in product/api/openapi.yaml and ride on the generic channels here
+# (publishResources kind=datasets, work-order payloadType=session.v1).
+#
+# Authorization: DEFAULT DENY. Each operation lists the roles allowed to call it
+# in `x-public-pool-roles` (role + scope). Anything not listed is denied.
+# Roles: anonymous, researcher, site-agent (own site), site-admin (own site),
+# pool-operator, hub-internal. Matrix: docs/security/authz-matrix.md.
+#
+# Listeners (ADR-0012): every operation declares `x-public-pool-listener`:
+#   public   — pool.<baseDomain>: users (portal, operator CLI)
+#   agent    — pool-agents.<baseDomain>: site agents only
+#   internal — ClusterIP only, never exposed: hub-internal callers
+# CI (.github/scripts/check-api-authz.py) checks roles ↔ listeners ↔ authz matrix.
+openapi: 3.1.0
+info:
+  title: Public Pool engine API
+  version: 0.1.0-draft
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+  description: |
+    Engine API served by the hub. Site agents call it over their own outbound
+    connection; the hub never calls a site's kube-apiserver.
+servers:
+  - url: https://pool.example.org/engine/v1
+    description: public listener (engine.hub.publicURL)
+  - url: https://pool-agents.example.org/engine/v1
+    description: agent listener (platform.ingress.agentHost)
+  - url: http://public-pool-hub-internal/engine/v1
+    description: internal listener (ClusterIP only; never exposed)
+tags:
+  - name: invitations
+  - name: hosting
+  - name: enrollment
+  - name: sites
+  - name: offers
+  - name: workorders
+  - name: placement
+  - name: keys
+  - name: tunnel
+
+security:
+  - operatorOIDC: []
+
+paths:
+  /invitations:
+    post:
+      operationId: createInvitation
+      x-public-pool-listener: [public]
+      tags: [invitations]
+      summary: Invite one person to join one site
+      description: |
+        The invitation belongs to a person (OIDC subject, or a verified email
+        claimed at their next sign-in) and waits in their console; nothing
+        secret is returned or sent. It is single-use, short-lived, scoped to
+        `intendedSiteName`, and only lets that person confirm one cluster's
+        device code (confirmDevice). Approval is always a separate, explicit
+        operator action. There is no auto-enrollment. (ADR-0014, ADR-0002)
+      x-public-pool-roles:
+        - { role: pool-operator, scope: pool }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InvitationCreate' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Invitation' }
+        default: { $ref: '#/components/responses/Problem' }
+    get:
+      operationId: listInvitations
+      summary: List invitations (operators see all, others their own)
+      x-public-pool-listener: [public]
+      tags: [invitations]
+      x-public-pool-roles:
+        - { role: researcher, scope: own }
+        - { role: site-admin, scope: own }
+        - { role: pool-operator, scope: pool }
+      parameters:
+        - name: state
+          in: query
+          schema: { type: string, enum: [unused, used, expired, revoked] }
+      responses:
+        '200':
+          description: Invitations
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Invitation' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /invitations/{invitationId}:
+    parameters:
+      - $ref: '#/components/parameters/InvitationId'
+    delete:
+      operationId: revokeInvitation
+      summary: Revoke an unused invitation
+      x-public-pool-listener: [public]
+      tags: [invitations]
+      x-public-pool-roles:
+        - { role: pool-operator, scope: pool }
+      responses:
+        '204': { description: Revoked }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /hosting-requests:
+    post:
+      operationId: createHostingRequest
+      x-public-pool-listener: [public]
+      tags: [hosting]
+      summary: Ask to host a site (the public "host a site" link, ADR-0013)
+      description: |
+        Requires a logged-in user; there is no anonymous form. Creates a
+        request only: nothing is issued until a pool operator approves it.
+        Approval issues a per-site invitation to the requester (shown in the
+        portal). Rate-limited per user.
+      x-public-pool-roles:
+        - { role: researcher, scope: self }
+        - { role: site-admin, scope: self }
+        - { role: pool-operator, scope: pool }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HostingRequestCreate' }
+      responses:
+        '201':
+          description: Request recorded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HostingRequest' }
+        default: { $ref: '#/components/responses/Problem' }
+    get:
+      operationId: listHostingRequests
+      summary: List hosting requests (operators see all, others their own)
+      x-public-pool-listener: [public]
+      tags: [hosting]
+      x-public-pool-roles:
+        - { role: researcher, scope: own }
+        - { role: site-admin, scope: own }
+        - { role: pool-operator, scope: pool }
+      parameters:
+        - name: state
+          in: query
+          schema: { type: string, enum: [pending, approved, declined, withdrawn] }
+      responses:
+        '200':
+          description: Hosting requests (users see only their own)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/HostingRequest' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /hosting-requests/{hostingRequestId}:decide:
+    parameters:
+      - name: hostingRequestId
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      operationId: decideHostingRequest
+      x-public-pool-listener: [public]
+      tags: [hosting]
+      summary: Approve or decline a hosting request (fresh login required)
+      description: |
+        Approval creates an invitation for the requested site name, owned by
+        the requester, shown under their My sites. It does NOT approve the
+        site: the requester still confirms their cluster's code, and the join
+        request still needs approveSite.
+      x-public-pool-roles:
+        - { role: pool-operator, scope: pool }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HostingDecision' }
+      responses:
+        '200':
+          description: Decision recorded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HostingRequest' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /device-enrollments:
+    post:
+      operationId: startDeviceEnrollment
+      x-public-pool-listener: [agent]
+      tags: [enrollment]
+      summary: Get a code for a person to confirm this cluster (ADR-0014)
+      description: |
+        Registers the agent's self-generated public key, proven by a DPoP
+        proof signed with it, and returns a short user code (RFC 8628 style,
+        8 letters, 10 minutes) and the console page to enter it on. This
+        creates nothing an operator sees: a join request exists only after a
+        signed-in person with a matching invitation confirms the code
+        (confirmDevice). A new code for the same key closes the old one.
+        Rate-limited per source network (an IPv4 address or an IPv6 /56), at
+        most 3 open codes per network (429 RateLimited), and a hub-wide cap on
+        open codes (503 Busy) (ADR-0027).
+      security:
+        - enrollmentProof: []
+      x-public-pool-roles:
+        - { role: anonymous, scope: "holder of the private key being registered" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeviceEnrollmentRequest' }
+      responses:
+        '201':
+          description: Code issued; show it to the site admin
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceEnrollment' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /device-enrollments/{deviceId}:
+    parameters:
+      - name: deviceId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: getDeviceEnrollment
+      x-public-pool-listener: [agent]
+      tags: [enrollment]
+      summary: Poll a code; carries the join request once confirmed
+      description: |
+        Signed with the key from startDeviceEnrollment; anyone else gets 404.
+        `waiting` until confirmed, `expired` after 10 minutes (ask for a new
+        code with the same key), `confirmed` with the join request.
+      security:
+        - enrollmentProof: []
+      x-public-pool-roles:
+        - { role: anonymous, scope: "holder of the private key registered for this code" }
+      responses:
+        '200':
+          description: Current state (never includes the code)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceEnrollment' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /local-enrollments:
+    post:
+      operationId: requestLocalEnrollment
+      x-public-pool-listener: [agent]
+      tags: [enrollment]
+      summary: The hub's own cluster asks to join (role hub+site, ADR-0015)
+      description: |
+        No invitation or code. Accepted only when this hub has a local site
+        configured, the site name matches, and the DPoP key matches the
+        fingerprint the hub's own agent wrote to the local-site Secret the hub
+        mounts; everything else gets 404. 409 means the hub can't see that
+        Secret yet (retry). Creates a pending join request that an operator
+        still approves. Idempotent per key; rate-limited per source.
+      security:
+        - enrollmentProof: []
+      x-public-pool-roles:
+        - { role: anonymous, scope: "holder of the key whose fingerprint is in the hub's local-site Secret" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeviceEnrollmentRequest' }
+      responses:
+        '202':
+          description: Pending operator approval (or the existing request for this key)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Enrollment' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /device-enrollments:confirm:
+    post:
+      operationId: confirmDevice
+      x-public-pool-listener: [public]
+      tags: [enrollment]
+      summary: Confirm that the cluster behind a code is yours (fresh login required)
+      description: |
+        The signed-in person binds the cluster's key to one of their own
+        unused invitations for the same site name. This creates the pending
+        join request; the person becomes the site's contact once approved.
+        Lookups are rate-limited per person. In the console this is /join.
+      x-public-pool-roles:
+        - { role: researcher, scope: self }
+        - { role: site-admin, scope: self }
+        - { role: pool-operator, scope: self }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userCode, invitationId]
+              properties:
+                userCode: { type: string, example: WDJB-MJHT }
+                invitationId: { type: string }
+      responses:
+        '201':
+          description: Join request created, pending operator approval
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Enrollment' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /enrollments/{enrollmentId}:
+    parameters:
+      - name: enrollmentId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: getEnrollmentStatus
+      x-public-pool-listener: [agent]
+      tags: [enrollment]
+      summary: Poll enrollment; returns the site credential once approved
+      description: |
+        The request carries a DPoP proof signed with the private key whose
+        public key was registered in startDeviceEnrollment; anyone else gets 404.
+        After approval, the response carries the site credential (site ID).
+        Hub signing keys are added with work orders (TODO(ADR-0012)).
+      security:
+        - enrollmentProof: []
+      x-public-pool-roles:
+        - { role: anonymous, scope: "holder of the private key registered for this enrollment" }
+      responses:
+        '200':
+          description: Current state (credential included only on first read after approval)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Enrollment' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /sites:
+    get:
+      operationId: listSites
+      summary: List sites in the pool
+      x-public-pool-listener: [public, internal]
+      tags: [sites]
+      x-public-pool-roles:
+        - { role: pool-operator, scope: pool }
+        - { role: site-admin, scope: own-site }
+        - { role: hub-internal, scope: pool }
+      parameters:
+        - name: state
+          in: query
+          schema: { $ref: '#/components/schemas/SiteState' }
+      responses:
+        '200':
+          description: Sites visible to the caller
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Site' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /sites/{site}:
+    parameters:
+      - $ref: '#/components/parameters/Site'
+    get:
+      operationId: getSite
+      summary: Get one site
+      x-public-pool-listener: [public, agent, internal]
+      tags: [sites]
+      x-public-pool-roles:
+        - { role: pool-operator, scope: pool }
+        - { role: site-admin, scope: own-site }
+        - { role: site-agent, scope: own-site }
+        - { role: hub-internal, scope: pool }
+      responses:
+        '200':
+          description: Site
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Site' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: leavePool
+      x-public-pool-listener: [public, agent]
+      tags: [sites]
+      summary: Leave the pool (site-initiated) or remove a site (operator)
+      description: |
+        Moves the site to `leaving`: no new work orders, running sessions get
+        stop orders, published resources are withdrawn, then the credential is
+        revoked. See install/docs/site-enrollment.md.
+      x-public-pool-roles:
+        - { role: site-agent, scope: own-site }
+        - { role: pool-operator, scope: pool }
+      responses:
+        '202': { description: Leaving started }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /sites/{site}:approve:
+    parameters:
+      - $ref: '#/components/parameters/Site'
+    post:
+      operationId: approveSite
+      x-public-pool-listener: [public]
+      tags: [enrollment]
+      summary: Approve a pending enrollment (always explicit, fresh login required)
+      description: |
+        The join request names who confirmed the cluster (confirmDevice) and
+        what it reported. Approving activates the site and makes that person
+        its contact. (ADR-0014)
+      x-public-pool-roles:
+        - { role: pool-operator, scope: pool }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string }
+      responses:
+        '200':
+          description: Approved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Site' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /sites/{site}:reject:
+    parameters:
+      - $ref: '#/components/parameters/Site'
+    post:
+      operationId: rejectSite
+      summary: Reject a pending enrollment (fresh login required)
+      x-public-pool-listener: [public]
+      tags: [enrollment]
+      x-public-pool-roles:
+        - { role: pool-operator, scope: pool }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string }
+      responses:
+        '200': { description: Rejected; invitation consumed }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /sites/{site}:suspend:
+    parameters:
+      - $ref: '#/components/parameters/Site'
+    post:
+      operationId: suspendSite
+      x-public-pool-listener: [public]
+      tags: [sites]
+      summary: Hide a site from placement and stop issuing work orders (reversible)
+      x-public-pool-roles:
+        - { role: pool-operator, scope: pool }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                suspended: { type: boolean, default: true }
+                reason: { type: string }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Site' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /sites/{site}:revoke:
+    parameters:
+      - $ref: '#/components/parameters/Site'
+    post:
+      operationId: revokeSite
+      x-public-pool-listener: [public]
+      tags: [sites]
+      summary: Revoke the site credential immediately (not reversible; site must re-enroll with a new invitation)
+      x-public-pool-roles:
+        - { role: pool-operator, scope: pool }
+      responses:
+        '200': { description: Revoked }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /sites/{site}/key:rotate:
+    parameters:
+      - $ref: '#/components/parameters/Site'
+    post:
+      operationId: rotateSiteKey
+      x-public-pool-listener: [agent]
+      tags: [sites]
+      summary: Register the site key's new version after OpenBao rotated it
+      description: |
+        The site key is an OpenBao Transit key that OpenBao rotates
+        (ADR-0023). The request carries a DPoP proof signed by the site's
+        current key and a second proof, in the DPoP-New-Key header, signed by
+        the new version over the same method and URL. The hub registers the
+        new key; the previous one keeps working for 10 minutes.
+      security:
+        - enrollmentProof: []
+      x-public-pool-roles:
+        - { role: site-agent, scope: own-site }
+      parameters:
+        - name: DPoP-New-Key
+          in: header
+          required: true
+          description: DPoP proof signed by the new key version.
+          schema: { type: string }
+      responses:
+        '200':
+          description: New key registered
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  publicKeyFingerprint: { type: string }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /sites/{site}/offer:
+    parameters:
+      - $ref: '#/components/parameters/Site'
+    put:
+      operationId: publishOffer
+      x-public-pool-listener: [agent]
+      tags: [offers]
+      summary: Publish the site's current offer (projection of the SiteOffer CR)
+      description: "A JSON object of at most 64 KiB whose fields the hub and portal read (phase, problems, capacity, flavors, limits, interfaces, ...) must have their documented types; anything else is refused with 400, so one site can't break the launch page for everyone (ADR-0028 §6)."
+      security:
+        - enrollmentProof: []
+      x-public-pool-roles:
+        - { role: site-agent, scope: own-site }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SiteOffer' }
+      responses:
+        '204': { description: Stored }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /sites/{site}/resources/{kind}:
+    parameters:
+      - $ref: '#/components/parameters/Site'
+      - name: kind
+        in: path
+        required: true
+        description: Product-registered resource kind (e.g. `datasets`). Unknown kinds are rejected.
+        schema: { type: string, pattern: '^[a-z][a-z0-9-]{1,62}$' }
+    put:
+      operationId: publishResources
+      x-public-pool-listener: [agent]
+      tags: [offers]
+      summary: Replace the full set of published resources of one kind
+      description: |
+        Generic site→hub catalog channel. The engine stores items opaquely; the
+        product validates them against the schema registered for `kind`
+        (dataset items: product/api/openapi.yaml#/components/schemas/DatasetCatalogEntry).
+        Sites must never send mount details.
+      security:
+        - enrollmentProof: []
+      x-public-pool-roles:
+        - { role: site-agent, scope: own-site }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PublishedResourceSet' }
+      responses:
+        '204': { description: Stored }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /sites/{site}/workorders:pull:
+    parameters:
+      - $ref: '#/components/parameters/Site'
+    post:
+      operationId: pullWorkOrders
+      x-public-pool-listener: [agent]
+      tags: [workorders]
+      summary: Take this site's queued work orders (they become delivered)
+      description: |
+        Polled every few seconds (ADR-0016). Orders carry intent only; the site
+        renders what runs from its own templates. Each carries `signed`, a JWS
+        by the hub's key in OpenBao (aud = site, 5-minute lifetime, jti =
+        order ID); launch orders also carry the owner's ID token. The site
+        acts on the signed claims only and drops anything that fails its
+        checks (ADR-0023). Orders not picked up within 5 minutes fail.
+      security:
+        - enrollmentProof: []
+      x-public-pool-roles:
+        - { role: site-agent, scope: own-site }
+      responses:
+        '200':
+          description: Zero or more work orders, oldest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/WorkOrderView' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /sites/{site}/workorders/{workOrderId}/status:
+    parameters:
+      - $ref: '#/components/parameters/Site'
+      - name: workOrderId
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      operationId: reportWorkOrderStatus
+      summary: Report the status of a work order addressed to this site
+      description: "Forward only: delivered → running → stopped or failed. 409 for an order the site wasn't handed, or one that has already stopped or failed: an ended order never changes again (ADR-0028 §4)."
+      x-public-pool-listener: [agent]
+      tags: [workorders]
+      security:
+        - enrollmentProof: []
+      x-public-pool-roles:
+        - { role: site-agent, scope: own-site }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkOrderStatus' }
+      responses:
+        '204': { description: Recorded }
+        '409': { $ref: '#/components/responses/Problem' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /placement:evaluate:
+    post:
+      operationId: evaluatePlacement
+      x-public-pool-listener: [internal]
+      tags: [placement]
+      summary: Filter and score sites for a request (hub-internal)
+      description: |
+        Engine placement framework. Product plugins contribute filters (data
+        locality, user mappable at site) via `constraints`. Not exposed to browsers.
+      security:
+        - hubInternal: []
+      x-public-pool-roles:
+        - { role: hub-internal, scope: pool }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlacementRequest' }
+      responses:
+        '200':
+          description: Ranked eligible sites, with reasons for ineligible ones
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlacementResult' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /sites/{site}/hub-keys:
+    parameters:
+      - $ref: '#/components/parameters/Site'
+    get:
+      operationId: getHubKeys
+      x-public-pool-listener: [agent]
+      tags: [keys]
+      summary: The hub's work-order signing keys, each endorsed by the one before
+      description: |
+        Sites pin the hub's keys with their credential at enrollment and
+        extend that trust only through these endorsements (ADR-0023), so a
+        key the hub didn't endorse with an already-trusted key is never
+        trusted.
+      security:
+        - enrollmentProof: []
+      x-public-pool-roles:
+        - { role: site-agent, scope: own-site }
+      responses:
+        '200':
+          description: Keys (JWKs with kid = RFC 7638 thumbprint) and endorsements
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HubKeySet' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /sites/{site}/tunnel:
+    parameters:
+      - $ref: '#/components/parameters/Site'
+    get:
+      operationId: openTunnel
+      x-public-pool-listener: [agent]
+      tags: [tunnel]
+      summary: Agent-initiated reverse tunnel (WebSocket upgrade)
+      description: |
+        The agent opens this outbound connection; the hub multiplexes HTTP
+        session traffic for routes owned by this site over it. Protocol
+        (framing, multiplexing, flow control) is TODO(ADR-0003). Core, not
+        optional: sites behind NAT (Codespaces) depend on it.
+      security:
+        - enrollmentProof: []
+      x-public-pool-roles:
+        - { role: site-agent, scope: own-site }
+      parameters:
+        - { name: Connection, in: header, required: true, schema: { type: string, const: Upgrade } }
+        - { name: Upgrade, in: header, required: true, schema: { type: string, const: websocket } }
+      responses:
+        '101': { description: Switching protocols }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /internal/v1/web-sessions:resolve:
+    post:
+      operationId: resolveWebSession
+      x-public-pool-listener: [internal]
+      tags: [internal]
+      summary: Turn a console session cookie into the signed-in person (shared sign-in)
+      security:
+        - hubInternal: []
+      x-public-pool-roles:
+        - { role: hub-internal, scope: hub }
+      responses:
+        '200': { description: "The person, their CSRF token, operator flag, the sites they are an admin of (adminSites, alias contactSites), and where they may launch (launchSites, ADR-0017). 404 also for suspended people." }
+        default: { $ref: '#/components/responses/Problem' }
+  /internal/v1/offers:
+    get:
+      operationId: listOffers
+      x-public-pool-listener: [internal]
+      tags: [internal]
+      summary: Sites with their latest offer, health, and whether their tunnel is up
+      description: "Each site also carries the templates and sizes launchable there (ADR-0019), and inUse: what everyone's live sessions use at the site (sessions, CPU, memory, GPUs) with the site's limits for everyone together (ADR-0022), for the launch page's site gauges. Totals only, never who."
+      security:
+        - hubInternal: []
+      x-public-pool-roles:
+        - { role: hub-internal, scope: hub }
+      responses:
+        '200': { description: Offers }
+        default: { $ref: '#/components/responses/Problem' }
+  /internal/v1/work-orders:
+    post:
+      operationId: createWorkOrder
+      x-public-pool-listener: [internal]
+      tags: [internal]
+      summary: Queue a work order for a site (session.v1, session-stop.v1)
+      description: "The caller passes the browser's console sign-in (cookie); the order is for that person, never one the caller names, and a launch carries their ID token for the site to verify (401 LoginExpired when it is too old). For session.v1 the caller names a catalog template and a size (template, flavor); the hub refuses one not launchable at the site, or an owner without access, and writes the payload itself (ADR-0017, ADR-0019, ADR-0023). A session.v1 order is refused with 409 while the site is cordoned or its latest offer isn't Ready (ADR-0024, ADR-0026); a session-stop.v1 with 409 when the session has ended or a stop is already on its way (ADR-0028 §4). Every order is signed by the hub's key in OpenBao."
+      security:
+        - hubInternal: []
+      x-public-pool-roles:
+        - { role: hub-internal, scope: hub }
+      responses:
+        '201': { description: Queued }
+        default: { $ref: '#/components/responses/Problem' }
+    get:
+      operationId: listWorkOrders
+      x-public-pool-listener: [internal]
+      tags: [internal]
+      summary: "The signed-in person's session work orders (ADR-0027 §2)"
+      description: "For the person signed in with the X-RP-Session console cookie only; no owner can be named, and there is no list of everyone's. Signed orders are never returned."
+      parameters:
+        - { $ref: '#/components/parameters/RPSession' }
+      security:
+        - hubInternal: []
+      x-public-pool-roles:
+        - { role: hub-internal, scope: hub }
+      responses:
+        '200': { description: Work orders }
+        default: { $ref: '#/components/responses/Problem' }
+  /internal/v1/usage:
+    get:
+      operationId: getUsage
+      x-public-pool-listener: [internal]
+      tags: [internal]
+      summary: "One person's live sessions and resources, per site and across the pool, with their limits (ADR-0022)"
+      parameters:
+        - { $ref: '#/components/parameters/RPSession' }
+      security:
+        - hubInternal: []
+      x-public-pool-roles:
+        - { role: hub-internal, scope: hub }
+      responses:
+        '200': { description: Usage and limits }
+        default: { $ref: '#/components/responses/Problem' }
+  /internal/v1/favorites:
+    get:
+      operationId: listFavorites
+      x-public-pool-listener: [internal]
+      tags: [internal]
+      summary: "One person's starred launches (template, site, size), for the launch page's Quick launch"
+      parameters:
+        - { $ref: '#/components/parameters/RPSession' }
+      security:
+        - hubInternal: []
+      x-public-pool-roles:
+        - { role: hub-internal, scope: hub }
+      responses:
+        '200': { description: Favorites }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: setFavorite
+      x-public-pool-listener: [internal]
+      tags: [internal]
+      summary: Star or unstar a launch for the person signed in with the given console cookie
+      description: "The caller passes the browser's console sign-in (cookie); the favorite is that person's, never one the caller names. At most 24 per person (409). A favorite grants nothing: launching it goes through every launch check."
+      security:
+        - hubInternal: []
+      x-public-pool-roles:
+        - { role: hub-internal, scope: hub }
+      responses:
+        '204': { description: Saved }
+        default: { $ref: '#/components/responses/Problem' }
+  /internal/v1/work-orders/{workOrderId}:
+    get:
+      operationId: getWorkOrder
+      x-public-pool-listener: [internal]
+      tags: [internal]
+      summary: "One of the signed-in person's work orders (ADR-0027 §2)"
+      description: "404 unless it is the X-RP-Session person's own. Its signed copy is never returned."
+      parameters:
+        - { name: workOrderId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/RPSession' }
+      security:
+        - hubInternal: []
+      x-public-pool-roles:
+        - { role: hub-internal, scope: hub }
+      responses:
+        '200': { description: The work order }
+        default: { $ref: '#/components/responses/Problem' }
+
+components:
+  securitySchemes:
+    operatorOIDC:
+      type: openIdConnect
+      openIdConnectUrl: https://pool.example.org/.well-known/openid-configuration
+      description: Portal/CLI login (CILogon or generic OIDC) with the pool-operator role.
+    enrollmentProof:
+      type: apiKey
+      in: header
+      name: DPoP
+      description: |
+        DPoP proof (RFC 9449): a JWT with typ dpop+jwt, alg EdDSA, the agent's
+        public JWK in the header, and claims jti, htm, htu, iat. The hub
+        checks the signature, method, URL, a ±60s clock window, and rejects a
+        reused jti. The key's identity is its RFC 7638 JWK thumbprint
+        (engine/proof).
+    hubInternal:
+      type: http
+      scheme: bearer
+      description: Projected Kubernetes ServiceAccount token (1h, audience = engine API), accepted only on the internal listener.
+
+  parameters:
+    RPSession:
+      name: X-RP-Session
+      in: header
+      required: true
+      description: "The browser's console cookie. The hub answers for that signed-in person only (401 otherwise)."
+      schema: { type: string }
+    Site:
+      name: site
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/SiteName' }
+    InvitationId:
+      name: invitationId
+      in: path
+      required: true
+      schema: { type: string }
+
+  responses:
+    Problem:
+      description: Error (RFC 9457 problem details)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    SiteName:
+      type: string
+      pattern: '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'
+
+    PublicKey:
+      type: object
+      description: |
+        Public JWK (RFC 7517). Ed25519 only for now: kty OKP, crv Ed25519, x.
+        Its fingerprint is the RFC 7638 SHA-256 thumbprint, base64url.
+      required: [kty, crv, x]
+      properties:
+        kty: { type: string, const: OKP }
+        crv: { type: string, const: Ed25519 }
+        x: { type: string }
+        alg: { type: string, const: EdDSA }
+        use: { type: string, const: sig }
+
+    InvitationCreate:
+      type: object
+      required: [intendedSiteName, for]
+      properties:
+        intendedSiteName: { $ref: '#/components/schemas/SiteName' }
+        for: { type: string, description: "The invited person: an email (claimed at sign-in when verified) or the OIDC subject of someone who has signed in" }
+        organization: { type: string }
+        ttl: { type: string, default: 72h, description: "Duration; default engine.hub.enrollment.invitationTTL, hard max 168h" }
+        note: { type: string }
+        preApprove:
+          type: boolean
+          default: false
+          description: |
+            PROPOSED (ADR-0013 option 5B, open question). If true, the first
+            valid join request completes without a separate approveSite call.
+            TTL is capped at 1h. The hub rejects true until the ADR is accepted.
+
+    Invitation:
+      type: object
+      required: [id, intendedSiteName, state, createdAt, expiresAt]
+      properties:
+        id: { type: string }
+        intendedSiteName: { $ref: '#/components/schemas/SiteName' }
+        organization: { type: string }
+        state: { type: string, enum: [unused, used, expired, revoked] }
+        ownerSub: { type: string, description: "Set once the invited person is known" }
+        ownerEmail: { type: string, description: "The invited email, for invitations not yet claimed" }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        usedByEnrollment: { type: string }
+
+    HostingRequestCreate:
+      type: object
+      required: [intendedSiteName, organization, description]
+      properties:
+        intendedSiteName: { $ref: '#/components/schemas/SiteName' }
+        organization: { type: string, maxLength: 200 }
+        description: { type: string, maxLength: 2000, description: "What the site would share (data, compute)" }
+        contact: { type: string, maxLength: 200 }
+
+    HostingRequest:
+      allOf:
+        - $ref: '#/components/schemas/HostingRequestCreate'
+        - type: object
+          required: [id, requester, state, createdAt]
+          properties:
+            id: { type: string }
+            requester: { type: string, description: "OIDC sub of the logged-in requester" }
+            state: { type: string, enum: [pending, approved, declined, withdrawn] }
+            createdAt: { type: string, format: date-time }
+            decidedBy: { type: string }
+            decidedAt: { type: string, format: date-time }
+            invitationId: { type: string, description: "Set when approved" }
+
+    HostingDecision:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [approve, decline] }
+        reason: { type: string, maxLength: 2000 }
+        invitationTTL: { type: string, default: 72h }
+
+    DeviceEnrollmentRequest:
+      type: object
+      required: [siteName, publicKey]
+      properties:
+        siteName: { $ref: '#/components/schemas/SiteName' }
+        publicKey: { $ref: '#/components/schemas/PublicKey' }
+        agentVersion: { type: string }
+        kubernetesVersion: { type: string }
+        clusterId: { type: string, description: "kube-system namespace UID, shown to the person confirming" }
+        preflightSummary: { $ref: '#/components/schemas/PreflightSummary' }
+
+    DeviceEnrollment:
+      type: object
+      required: [id, state, verificationUri, expiresAt, interval]
+      properties:
+        id: { type: string }
+        state: { type: string, enum: [waiting, confirmed, expired] }
+        userCode: { type: string, description: "Only in the startDeviceEnrollment response", example: WDJB-MJHT }
+        verificationUri: { type: string, format: uri, description: "Console page to enter the code on (<publicURL>/join)" }
+        expiresAt: { type: string, format: date-time }
+        interval: { type: integer, description: "Seconds between polls" }
+        recoveryKeyFingerprint: { type: string, description: "Pinned by the agent unless engine.site.hubTrust sets it (ADR-0012)" }
+        enrollment: { $ref: '#/components/schemas/Enrollment' }
+
+    Enrollment:
+      type: object
+      required: [id, siteName, state]
+      properties:
+        id: { type: string }
+        siteName: { $ref: '#/components/schemas/SiteName' }
+        state: { type: string, enum: [pending, approved, rejected, expired] }
+        publicKeyFingerprint: { type: string }
+        requestedAt: { type: string, format: date-time }
+        decidedAt: { type: string, format: date-time }
+        credential:
+          description: Present once, on the first read after approval
+          $ref: '#/components/schemas/SiteCredential'
+
+    SiteCredential:
+      type: object
+      required: [siteId, hubKeys]
+      description: Not a bearer secret. Confirms the registered key is active, and hands over the hub's signing keys to pin (ADR-0023).
+      properties:
+        siteId: { type: string }
+        hubKeys:
+          type: array
+          items: { type: object, description: "Ed25519 public JWK with kid" }
+
+    HubKeySet:
+      type: object
+      required: [keys, endorsements]
+      properties:
+        keys:
+          type: array
+          items: { type: object, description: "Ed25519 public JWK with kid, oldest first" }
+        endorsements:
+          type: array
+          items:
+            type: object
+            required: [kid, by, jws]
+            properties:
+              kid: { type: string }
+              by: { type: string, description: "kid of the key that endorses it" }
+              jws: { type: string, description: "Compact JWS (typ rp-hub-key+jwt) by `by` over {kid, jwk}" }
+
+    WorkOrderView:
+      type: object
+      required: [id, site, type, owner, payload, state]
+      properties:
+        id: { type: string }
+        site: { type: string }
+        type: { type: string, enum: [session.v1, session-stop.v1] }
+        owner: { type: string, description: "OIDC sub of the person it's for" }
+        payload: { type: object, description: "Intent only, defined by the type (e.g. interface and flavor)" }
+        routeId: { type: string, description: "session.v1: the session's route through the hub tunnel" }
+        stops: { type: string, description: "session-stop.v1: the session.v1 order it stops" }
+        state: { type: string, enum: [queued, delivered, running, stopped, failed] }
+        signed: { type: string, description: "Compact JWS (typ rp-workorder+jwt) the site verifies and acts on (ADR-0023)" }
+
+    SiteState:
+      type: string
+      enum: [pending, active, degraded, suspended, draining, lost, leaving, left, revoked]
+
+    Site:
+      type: object
+      required: [name, state]
+      properties:
+        name: { $ref: '#/components/schemas/SiteName' }
+        organization: { type: string }
+        state: { $ref: '#/components/schemas/SiteState' }
+        publicKeyFingerprint: { type: string }
+        enrolledAt: { type: string, format: date-time }
+        lastSeen: { type: string, format: date-time }
+        agentVersion: { type: string }
+        ingressMode: { type: string, enum: [ingress, gatewayAPI, hubTunnel] }
+        offer: { $ref: '#/components/schemas/SiteOffer' }
+
+    PreflightSummary:
+      type: object
+      properties:
+        observedAt: { type: string, format: date-time }
+        checks:
+          type: array
+          items:
+            type: object
+            required: [id, result]
+            properties:
+              id: { type: string, description: "Check ID (install/docs/preflight.md)" }
+              result: { type: string, enum: [pass, warn, fail, skipped] }
+              reason: { type: string, description: "Reason code; free text stays at the site" }
+
+    Flavor:
+      type: object
+      required: [name, cpu, memory]
+      properties:
+        name: { type: string }
+        cpu: { type: string }
+        memory: { type: string }
+        ephemeralStorage: { type: string }
+        gpu:
+          type: object
+          properties:
+            count: { type: integer, minimum: 0 }
+            resourceName: { type: string }
+
+    SiteOffer:
+      type: object
+      description: Projection of the SiteOffer CR (engine/crds). Only capabilities whose preflight passed.
+      required: [observedAt, flavors]
+      properties:
+        observedAt: { type: string, format: date-time }
+        draining: { type: boolean }
+        flavors:
+          type: array
+          items: { $ref: '#/components/schemas/Flavor' }
+        capabilities:
+          type: array
+          description: Product-defined capability labels, e.g. `interface/terminal`, `interface/codeServer`.
+          items: { type: string }
+        capacity:
+          type: object
+          properties:
+            maxSessions: { type: integer }
+            maxSessionsPerUser: { type: integer }
+            activeSessions: { type: integer }
+        labels:
+          type: object
+          additionalProperties: { type: string }
+        preflight: { $ref: '#/components/schemas/PreflightSummary' }
+        hubKeys:
+          type: object
+          description: >-
+            The site's trust in the hub's work-order keys (ADR-0031): the keys it accepts orders
+            from (the hub signs this site's orders with the newest of them), and those still in
+            their 7-day announcement window, counted from when the site first saw each.
+          properties:
+            trusted: { type: array, items: { type: string, description: key ID (RFC 7638 thumbprint) } }
+            pending:
+              type: array
+              items:
+                type: object
+                properties:
+                  kid: { type: string }
+                  since: { type: string, format: date-time }
+                  trustedFrom: { type: string, format: date-time }
+
+    PublishedResourceSet:
+      type: object
+      required: [kind, generation, items]
+      properties:
+        kind: { type: string }
+        schemaVersion: { type: string, description: "e.g. datasets.v1" }
+        generation: { type: integer, description: "Monotonic; stale sets are rejected" }
+        items:
+          type: array
+          items:
+            type: object
+            required: [id]
+            properties:
+              id: { type: string }
+            additionalProperties: true
+
+    WorkOrder:
+      type: object
+      description: |
+        Work-order claims (the signed content). Carries INTENT, never a pod
+        spec. The payload schema is registered by the product per payloadType
+        (e.g. session.v1 in product/api/openapi.yaml).
+      required: [id, aud, iss, iat, nbf, exp, payloadType, payload]
+      properties:
+        id: { type: string, description: "Unique; agents keep a replay cache" }
+        iss: { type: string, description: "Hub identifier" }
+        aud: { $ref: '#/components/schemas/SiteName' }
+        iat: { type: integer, description: "Unix seconds" }
+        nbf: { type: integer }
+        exp: { type: integer, description: "Bounded by engine.hub.signing.workOrderTTL" }
+        payloadType: { type: string, pattern: '^[a-z][a-z0-9-]*\.v[0-9]+$', examples: [session.v1, session-stop.v1] }
+        payload:
+          type: object
+          additionalProperties: true
+          description: Opaque to the engine; validated by the product handler at the hub and again at the site.
+
+    SignedWorkOrder:
+      type: object
+      required: [workOrder, signature]
+      properties:
+        workOrder: { $ref: '#/components/schemas/WorkOrder' }
+        signature:
+          type: string
+          description: |
+            Detached JWS (RFC 7515 Appendix F) over the canonical serialization
+            of `workOrder`. Canonicalization and algorithm are TODO(ADR-0002).
+        kid: { type: string }
+
+    WorkOrderStatus:
+      type: object
+      required: [phase, observedAt]
+      properties:
+        phase: { type: string, enum: [Accepted, Rejected, Running, Succeeded, Failed, Stopped, Lost] }
+        reason: { type: string, description: "Machine-readable reason code (product-defined, e.g. unmapped)" }
+        message: { type: string, description: "Short user-safe message; never UIDs or mount details" }
+        observedAt: { type: string, format: date-time }
+        route:
+          type: object
+          description: Where the workload is reachable (product-defined)
+          properties:
+            url: { type: string, format: uri }
+            viaTunnel: { type: boolean }
+
+    PlacementRequest:
+      type: object
+      required: [subject]
+      properties:
+        subject: { type: string, description: "Opaque principal (product: pool sub)" }
+        flavor: { type: string }
+        capabilities:
+          type: array
+          items: { type: string }
+        constraints:
+          type: array
+          description: "Product filter inputs, e.g. {type: hostsResource, kind: datasets, id: era5-sample}"
+          items:
+            type: object
+            required: [type]
+            additionalProperties: true
+            properties:
+              type: { type: string }
+        site: { $ref: '#/components/schemas/SiteName' }
+        pick: { type: boolean, default: false, description: "Return one choice instead of a ranked list" }
+
+    PlacementResult:
+      type: object
+      required: [eligible]
+      properties:
+        eligible:
+          type: array
+          items:
+            type: object
+            required: [site, score]
+            properties:
+              site: { $ref: '#/components/schemas/SiteName' }
+              score: { type: number }
+        ineligible:
+          type: array
+          items:
+            type: object
+            properties:
+              site: { $ref: '#/components/schemas/SiteName' }
+              reasons:
+                type: array
+                items: { type: string }
+
+    Problem:
+      type: object
+      description: RFC 9457 problem details
+      properties:
+        type: { type: string, format: uri-reference }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string, format: uri-reference }
+        reason: { type: string, description: "Machine-readable reason code" }

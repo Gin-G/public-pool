@@ -1,0 +1,20 @@
+# Dex as the generic OIDC provider for CI (publicPool.auth.provider: oidc).
+# TEST ONLY: static users and a static client. Never use outside CI.
+# Chart: dex/dex 0.26.0 (pinned in e2e.sh). TODO(verify) keys against that chart version.
+config:
+  issuer: https://dex.HUB_DOMAIN          # e2e.sh substitutes HUB_DOMAIN
+  storage:
+    type: memory
+  enablePasswordDB: true
+  staticPasswords:
+    # password: "password" (bcrypt hash from Dex's example config). TODO(verify)
+    - email: researcher@example.org
+      hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+      username: researcher
+      userID: "e2e-researcher-0001"
+  staticClients:
+    - id: public-pool
+      name: Public Pool (CI)
+      secretEnv: RP_E2E_CLIENT_SECRET
+      redirectURIs:
+        - https://pool.HUB_DOMAIN/auth/callback

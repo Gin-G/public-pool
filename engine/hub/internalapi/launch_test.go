@@ -1,0 +1,117 @@
+// Copyright Public Pool contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package internalapi
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/Gin-G/public-pool-src/engine/api"
+	"github.com/Gin-G/public-pool-src/engine/hub/access"
+	"github.com/Gin-G/public-pool-src/engine/hub/enrollment"
+	"github.com/Gin-G/public-pool-src/engine/hub/limits"
+	"github.com/Gin-G/public-pool-src/engine/hub/store/storetest"
+	"github.com/Gin-G/public-pool-src/engine/hub/templates"
+	"github.com/Gin-G/public-pool-src/engine/hub/workorders"
+	"github.com/Gin-G/public-pool-src/engine/keys"
+	"github.com/Gin-G/public-pool-src/engine/proof"
+)
+
+// A launch through the internal API carries what the hub resolved for the
+// site: here, the session timeouts (ADR-0033), the site's own idle timeout
+// and its chart's cap on wall time.
+func TestLaunchCarriesTimeouts(t *testing.T) {
+	st := storetest.New(t)
+	ctx := context.Background()
+	orders := &workorders.Service{Store: st, Signer: keys.NewMemory()}
+	catalog := &templates.Service{Store: st}
+	if err := catalog.SyncOfficial(ctx, templates.Official); err != nil {
+		t.Fatal(err)
+	}
+	quotas := &limits.Service{Store: st, TimeoutDefaults: limits.TimeoutDefaults{Idle: 2 * time.Hour, MaxLifetime: 7 * 24 * time.Hour}}
+	a := &API{Auth: fakeAuth{}, Callers: []string{"system:serviceaccount:rp:services"}, Store: st, Orders: orders,
+		Access: &access.Service{Store: st, Sessions: orders}, Templates: catalog, Limits: quotas}
+	mux := http.NewServeMux()
+	a.Register(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	// site-a, joined by adm, who is its admin and may launch there.
+	if _, err := st.SeedOperators(ctx, []string{"op"}); err != nil {
+		t.Fatal(err)
+	}
+	en := &enrollment.Service{Store: st, DefaultTTL: time.Hour, VerificationURI: "https://pool.test/join"}
+	if err := en.SignedIn(ctx, enrollment.Person{Sub: "adm", Email: "adm@x.example", EmailVerified: true}); err != nil {
+		t.Fatal(err)
+	}
+	key, _ := proof.NewKey()
+	jwk := proof.PublicJWK(key)
+	fp, _ := proof.Thumbprint(jwk)
+	inv, _ := en.CreateInvitation(ctx, "op", "site-a", "adm", 0, "")
+	dev, err := en.StartDevice(ctx, api.DeviceEnrollmentRequest{SiteName: "site-a", PublicKey: jwk}, fp, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := en.ConfirmDevice(ctx, "adm", dev.UserCode, inv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := en.Approve(ctx, "op", q.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	offer, _ := json.Marshal(map[string]any{"phase": "Ready", "kinds": []string{"terminal"},
+		"allowedRegistries": []string{"docker.io/tsl0922/ttyd"}, "requireDigest": true,
+		"flavors":     []map[string]string{{"name": "small", "cpu": "1", "memory": "1Gi"}},
+		"timeoutCaps": map[string]int64{"maxLifetimeSeconds": 3600}})
+	if err := orders.PublishOffer(ctx, "site-a", offer); err != nil {
+		t.Fatal(err)
+	}
+	thirty := 30 * time.Minute
+	if err := quotas.SetTimeouts(ctx, "adm", "site-a", limits.Timeouts{Idle: &thirty}); err != nil {
+		t.Fatal(err)
+	}
+	h := sha256.Sum256([]byte("adm-cookie"))
+	now := time.Now().UTC()
+	if _, err := st.Pool.Exec(ctx, `INSERT INTO engine.web_sessions (id_hash, sub, csrf, login_at, last_seen, expires_at, id_token, id_token_expires_at)
+		VALUES ($1, 'adm', 'x', $2, $2, $3, 'header.claims.sig', $3)`, h[:], now, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	body, _ := json.Marshal(map[string]string{"site": "site-a", "type": workorders.TypeSession, "cookie": "adm-cookie", "template": "terminal"})
+	req, _ := http.NewRequest("POST", srv.URL+"/internal/v1/work-orders", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer sa")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("launch: %d %s", resp.StatusCode, b)
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(b, &created)
+	o, err := orders.Get(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p struct {
+		Timeouts struct {
+			IdleSeconds        int64 `json:"idleSeconds"`
+			MaxLifetimeSeconds int64 `json:"maxLifetimeSeconds"`
+		} `json:"timeouts"`
+	}
+	if err := json.Unmarshal(o.Payload, &p); err != nil || p.Timeouts.IdleSeconds != 1800 || p.Timeouts.MaxLifetimeSeconds != 3600 {
+		t.Fatalf("payload timeouts: %s %v", o.Payload, err)
+	}
+}

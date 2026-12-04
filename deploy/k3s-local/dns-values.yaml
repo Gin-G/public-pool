@@ -1,0 +1,11 @@
+# Hub settings for deploy/k3s-local/dns-fence.sh: per-site sessions records
+# through ExternalDNS (ADR-0029 §6), with a provider setting so the fence's
+# every clause is exercised.
+platform:
+  dns:
+    externalDNS:
+      sessionRecords:
+        enabled: true
+        ttl: 300
+        providerSpecific:
+          - { name: external-dns.alpha.kubernetes.io/cloudflare-proxied, value: "true" }

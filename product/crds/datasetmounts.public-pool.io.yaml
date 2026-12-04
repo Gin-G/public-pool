@@ -1,0 +1,89 @@
+# Public Pool — DatasetMount CRD (product). Phase 0: schema only.
+# Binding of one catalog dataset into one session, after the site's access
+# check passed for the mapped identity. The volume source is resolved from the
+# site's catalog (chart values publicPool.datasets[].mount); it is NOT taken
+# from the work order and never leaves the site. ADR-0008, docs/datasets.md.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: datasetmounts.public-pool.io
+  labels:
+    app.kubernetes.io/part-of: public-pool
+spec:
+  group: public-pool.io
+  scope: Namespaced
+  names:
+    kind: DatasetMount
+    listKind: DatasetMountList
+    plural: datasetmounts
+    singular: datasetmount
+    shortNames: [dsm]
+    categories: [public-pool]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - { name: Dataset, type: string, jsonPath: .spec.datasetId }
+        - { name: Session, type: string, jsonPath: .spec.sessionRef.name }
+        - { name: Type, type: string, jsonPath: .status.mountType }
+        - { name: ReadOnly, type: boolean, jsonPath: .status.readOnly }
+        - { name: Phase, type: string, jsonPath: .status.phase }
+        - { name: Age, type: date, jsonPath: .metadata.creationTimestamp }
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            apiVersion: { type: string }
+            kind: { type: string }
+            metadata: { type: object }
+            spec:
+              type: object
+              required: [datasetId, sessionRef]
+              x-kubernetes-validations:
+                - rule: self == oldSelf
+                  message: DatasetMount spec is immutable
+              properties:
+                datasetId: { type: string }
+                sessionRef:
+                  type: object
+                  required: [name]
+                  properties:
+                    name: { type: string }
+                mountPath:
+                  type: string
+                  description: Defaults to /data/<datasetId>.
+                  pattern: '^/data/[A-Za-z0-9._/-]+$'
+            status:
+              type: object
+              properties:
+                phase: { type: string, enum: [Pending, Allowed, Denied, Bound, Failed] }
+                reason:
+                  type: string
+                  enum: [dataset-denied, idmap-mismatch, unknown-dataset, preflight-failed, error]
+                message: { type: string }
+                accessRule:
+                  type: string
+                  enum: [public, group]
+                mountType:
+                  type: string
+                  enum: [nfs, cephfs, s3, pvc, hostPath]
+                readOnly: { type: boolean }
+                catalogGeneration: { type: integer, format: int64 }
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required: [type, status, lastTransitionTime, reason, message]
+                    properties:
+                      type: { type: string }
+                      status: { type: string, enum: ["True", "False", "Unknown"] }
+                      observedGeneration: { type: integer, format: int64 }
+                      lastTransitionTime: { type: string, format: date-time }
+                      reason: { type: string }
+                      message: { type: string }
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [type]

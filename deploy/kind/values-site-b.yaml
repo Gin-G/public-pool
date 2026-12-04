@@ -1,0 +1,46 @@
+# kind e2e: site b (role: site). e2e.sh substitutes HUB_DOMAIN / SITE_DOMAIN.
+# hubTunnel mode: no inbound access, sessions via the hub tunnel.
+role: site
+global:
+  clusterName: kind-site-b
+  baseDomain: ""
+images:
+  agent:     { tag: "0.1.0" }
+  authProxy: { tag: "0.1.0" }
+engine:
+  site:
+    # The hub's Dex and client (ADR-0023).
+    trust:
+      oidc: { issuers: [https://dex.HUB_DOMAIN], audiences: [public-pool] }
+    name: kind-site-b
+    hubURL: https://pool-agents.HUB_DOMAIN
+    hubCABundleRef: { name: hub-ca, key: ca.crt }
+platform:
+  storage:
+    classes: { default: standard }
+  ingress:
+    mode: hubTunnel
+dependencies:
+  certManager: { install: false }
+  ingress:     { install: false, controller: traefik }
+publicPool:
+  identityMapping:
+    provider: static
+    static:
+      ref: { kind: ConfigMap, name: identity-map, key: map.yaml }
+  datasets:
+    - id: kind-sample-b
+      title: "kind sample dataset (b)"
+      size: 10Mi
+      access: { rule: public }
+      sentinel: README.txt
+      mount:
+        type: hostPath
+        readOnly: true
+        hostPath: { path: /data/sample }
+
+# Keys live in a bundled OpenBao (ADR-0023). Create its unseal key first:
+#   kubectl -n public-pool create secret generic rp-openbao-unseal --from-file=key=<(openssl rand 32)
+openbao:
+  bundled:
+    unsealKeySecret: rp-openbao-unseal

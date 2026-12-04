@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% from "gauges.html" import gauges %}
+{% from "icons.html" import app_icon %}
+{% block content %}
+<p class="back"><a href="/app/">← Launch</a></p>
+<h1>{{ o.site }} <span class="phase {{ o.health }}">{{ o.health }}</span>{% if o.cordoned %} <span class="state pending">maintenance</span>{% endif %}{% if not o.connected %} <span class="hint">not connected</span>{% endif %}</h1>
+{% if o.upcoming %}<p class="notice">Maintenance from {{ o.upcoming.startsAt | utc }}{% if o.upcoming.endsAt %} to {{ o.upcoming.endsAt | utc }}{% endif %}{% if o.upcoming.action == "drain" %}: sessions running here then are stopped{% elif o.upcoming.action == "cordon" %}: no new sessions from then{% endif %}. {{ o.upcoming.message }}</p>{% endif %}
+
+<section>
+  <h2>Launch at {{ o.site }}</h2>
+  {% if o.launchable %}
+  <p class="hint">Click an app to choose its size. ☆ adds it to your quick launch (with its first size; pick another on the app's page).</p>
+  <ul class="apps">
+    {% for a in apps %}{% set x = a.sites[0] %}
+    <li><a class="app-tile" href="/app/apps/{{ a.name }}?site={{ o.site }}">
+      {{ app_icon(a.icon, a.icon_url) }}<span class="app-name">{{ a.title }}</span>
+      <span class="app-where">{{ x.sizes | length }} size{% if x.sizes | length != 1 %}s{% endif %}</span>
+    </a>
+    {% set on = a.name in starred %}
+    <form method="post" action="/app/favorites" class="star">
+      <input type="hidden" name="csrf" value="{{ user.csrf }}">
+      <input type="hidden" name="site" value="{{ o.site }}"><input type="hidden" name="template" value="{{ a.name }}">
+      <input type="hidden" name="on" value="{{ '0' if on else '1' }}"><input type="hidden" name="return" value="/app/sites/{{ o.site }}">
+      <button type="submit" class="{{ 'on' if on }}" title="{{ 'Remove from' if on else 'Add to' }} quick launch" aria-label="{{ 'Remove' if on else 'Add' }} {{ a.title }} at {{ o.site }} {{ 'from' if on else 'to' }} quick launch">{{ '★' if on else '☆' }}</button>
+    </form></li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="empty">
+    {% if not o.access %}{% if user.operator %}A site admin removed you from this site, so operators can't launch here; only one of its admins can add you back (<a href="/sites/{{ o.site }}">{{ o.site }}'s page</a>).{% else %}You don't have access to launch here. A site admin can add you on the site's page.{% endif %}
+    {% elif o.cordoned %}This site is closed for maintenance; sessions can start here again when it ends.
+    {% elif not o.templates %}This site offers no apps right now.{% if user.operator or o.site in user.admin_sites %} Check the pool's templates (Operator console → Templates) and <a href="/sites/{{ o.site }}">this site's choices</a>.{% endif %}
+    {% elif not o.connected %}This site's agent isn't connected to the hub.
+    {% else %}This site isn't taking sessions ({{ o.health }}): every one of its safety checks must pass first.{% if o.problems %} Failing: {% for p in o.problems %}<code>{{ p.id }}</code> ({{ p.reason }}){% if not loop.last %}, {% endif %}{% endfor %}.{% endif %}{% if user.operator or o.site in user.admin_sites %} The agent's log at the site says what to fix (install/docs/preflight.md); see also <a href="/sites/{{ o.site }}">the site's page</a>.{% endif %}{% endif %}
+  </p>
+  {% endif %}
+</section>
+
+<section>
+  <h2>Cluster</h2>
+  {{ gauges(o.gauges, large=True) }}
+  <p class="hint">What everyone's Public Pool sessions use at {{ o.site }} now, against what its Ready nodes hold (or its limit for everyone together, when it doesn't report its nodes). The nodes are shared with anything else the cluster runs, so this is an upper bound, not what's free.</p>
+  <dl class="fields">
+    <dt>Nodes</dt><dd>{% if o.nodes %}{{ o.nodes.nodes }} ready node{% if o.nodes.nodes != 1 %}s{% endif %}: {{ o.nodes.cpu }} CPU, {{ o.nodes.memory }} memory{% for k, v in o.nodes.gpus.items() %}, {{ v }} × <code>{{ k }}</code>{% endfor %}{% else %}<span class="hint">not reported by this site</span>{% endif %}</dd>
+    {% if o.usage %}{% set u = o.usage %}{% set l = u.limits or {} %}
+    <dt>Your use here</dt><dd>{{ u.sessions }}{% if l.maxSessions is not none %} of {{ l.maxSessions }}{% endif %} session{% if (l.maxSessions if l.maxSessions is not none else u.sessions) != 1 %}s{% endif %}
+      · {{ u.cpu }}{% if l.maxCPU %} of {{ l.maxCPU }}{% endif %} CPU
+      · {{ u.memory }}{% if l.maxMemory %} of {{ l.maxMemory }}{% endif %} memory
+      · {% if l.maxGPUs == 0 %}no GPUs allowed{% else %}{{ u.gpus }}{% if l.maxGPUs is not none %} of {{ l.maxGPUs }}{% endif %} GPUs{% endif %}</dd>
+    {% endif %}
+    {% if o.sizes %}
+    <dt>Sizes</dt><dd>{% for f in o.sizes %}<strong>{{ f.name }}</strong>{% if f.cpu %} {{ f.cpu }} CPU, {{ f.memory }}{% endif %}{% if f.gpu and f.gpu.count %}, {{ f.gpu.count }} GPU{% if f.gpu.count > 1 %}s{% endif %}{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</dd>
+    {% endif %}
+  </dl>
+  {% if user.operator or o.site in user.admin_sites %}<p class="hint"><a href="/sites/{{ o.site }}">Manage {{ o.site }} →</a> (access, limits, sizes, templates)</p>{% endif %}
+</section>
+
+<p class="hint">You run as your own account at {{ o.site }} (its identity map decides). Sessions keep running until you stop them; see them on the <a href="/app/">Launch</a> page.</p>
+{% endblock %}

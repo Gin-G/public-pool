@@ -1,0 +1,378 @@
+{{define "content"}}
+{{$csrf := .Session.CSRF}}
+{{$me := .Session.Sub}}
+{{$op := .Session.Operator}}
+{{with .Data}}
+{{$ret := .Return}}
+<p class="back">{{if $op}}<a href="/">← Operator console</a>{{else}}<a href="/my">← My sites</a>{{end}}</p>
+<h1>{{.Site.Name}} <span class="state {{.Site.State}}">{{.Site.State}}</span></h1>
+<p class="hint">{{if .IsAdmin}}You're a site admin here.{{else}}You're managing this site as a pool operator.{{end}} Site users and admins may launch sessions at {{.Site.Name}}, and so may pool operators unless a site admin removes them; admins also decide who else may. Sessions still run as the account this site's identity map gives each person.</p>
+{{if not $.Fresh}}<p class="notice">Changing access needs a sign-in from the last {{freshWindow}}, so you'll be signed in again first (usually without a prompt).</p>{{end}}
+
+<nav class="tabs" aria-label="{{.Site.Name}}">
+  {{$base := printf "/sites/%s" .Site.Name}}
+  <a href="{{$base}}"{{if eq .Tab "overview"}} aria-current="page"{{end}}>Overview</a>
+  <a href="{{$base}}?tab=apps"{{if eq .Tab "apps"}} aria-current="page"{{end}}>Apps &amp; sizes</a>
+  <a href="{{$base}}?tab=networks"{{if eq .Tab "networks"}} aria-current="page"{{end}}>Networks</a>
+  <a href="{{$base}}?tab=limits"{{if eq .Tab "limits"}} aria-current="page"{{end}}>Limits</a>
+  <a href="{{$base}}?tab=access"{{if eq .Tab "access"}} aria-current="page"{{end}}>Access{{with .Requests}} <span class="count attention">{{len .}}</span>{{end}}</a>
+  <a href="{{$base}}?tab=maintenance"{{if eq .Tab "maintenance"}} aria-current="page"{{end}}>Maintenance</a>
+</nav>
+
+{{if eq .Tab "apps"}}
+<section>
+  <h2>Templates at {{.Site.Name}}</h2>
+  <p class="hint">The pool's templates as this site sees them. Turn off what {{.Site.Name}} shouldn't offer, and choose which of its sizes each may use. New templates come from the pool operators.</p>
+  {{$site := .Site.Name}}{{$sizes := .Sizes}}
+  {{with .Templates}}
+  <table>
+    <tr><th>Template</th><th>Here</th><th>Sizes</th><th></th></tr>
+    {{range .}}
+    <tr>
+      <td><strong>{{.Title}}</strong>{{with .Description}}<br><span class="hint">{{.}}</span>{{end}}<br><code class="fp hint">{{.Image}}</code>{{with .SiteImage}}<br><span class="version-differs">This site runs its own version: <code class="fp">{{.}}</code> (publicPool.sessions.imagePins)</span>{{end}}</td>
+      <td>{{if not .Enabled}}<span class="state suspended">off</span> <span class="hint">by the pool operators</span>{{else if .Blocked}}<span class="state suspended">can't run</span> <span class="hint">{{.Blocked}}</span>{{else if .SiteEnabled}}<span class="state active">offered</span>{{else}}<span class="state suspended">off here</span>{{end}}</td>
+      <td colspan="2">
+        {{if and .Enabled (not .Blocked)}}
+        <form method="post" action="/sites/{{$site}}/templates/{{.Name}}" class="inline">
+          <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}">
+          {{$on := .Sizes}}
+          {{range $sizes}}<label class="check"><input type="checkbox" name="size" value="{{.}}"{{if has $on .}} checked{{end}}> {{.}}</label>{{end}}
+          <label class="check"><input type="checkbox" name="enabled" value="1"{{if .SiteEnabled}} checked{{end}}> Offer here</label>
+          <button type="submit" class="secondary">Save</button>
+        </form>
+        {{end}}
+      </td>
+    </tr>
+    {{end}}
+  </table>
+  {{else}}<p class="empty">The pool has no templates yet; a pool operator adds them.</p>{{end}}
+</section>
+
+<section>
+  <h2>Suggest a change to the catalog</h2>
+  <p class="hint">The pool operators own the catalog: they choose exactly which image each template runs. Suggest a new template, or a new image, title or description for one of the pool's own, and an operator merges or declines it, like a pull request. Nothing changes until it's merged. Official templates come with each hub release.</p>
+  {{$site := .Site.Name}}
+  <details class="template-card">
+    <summary><strong>Suggest a change</strong></summary>
+    <form method="post" action="/sites/{{$site}}/template-suggestions" class="stack">
+      <input type="hidden" name="csrf" value="{{$csrf}}">
+      <label>Template
+        <select name="template"><option value="">A new template (name below)</option>{{range .Templates}}{{if not .Official}}<option value="{{.Name}}">{{.Title}} ({{.Name}})</option>{{end}}{{end}}</select>
+      </label>
+      <label>Name of a new template <input name="name" pattern="[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?" placeholder="pytorch-notebook" autocomplete="off"></label>
+      <label>Title <input name="title" required maxlength="80"></label>
+      <label>Description (optional) <input name="description" maxlength="500"></label>
+      <label>Kind <select name="kind" required>{{range .Kinds}}<option>{{.}}</option>{{end}}</select></label>
+      <label>Image, pinned by digest <input name="image" required maxlength="300" spellcheck="false" placeholder="quay.io/jupyter/pytorch-notebook:2026-11-03@sha256:…"></label>
+      <label>Why (for the operators; optional) <input name="note" maxlength="1000"></label>
+      <button type="submit">Send suggestion</button>
+    </form>
+  </details>
+  {{with .Suggestions}}
+  <table>
+    <tr><th>Suggested</th><th>Template</th><th>Image</th><th>State</th></tr>
+    {{range .}}
+    <tr>
+      <td>{{ago .CreatedAt}} by {{.ByName}}</td>
+      <td><strong>{{.Template.Title}}</strong> <span class="hint">{{.Template.Name}} · {{.Template.Kind}}{{if not .Current}} · new{{end}}</span>{{with .Note}}<br><span class="hint">{{.}}</span>{{end}}</td>
+      <td><code class="fp hint">{{.Template.Image}}</code></td>
+      <td><span class="state {{if eq .State "merged"}}active{{else if eq .State "pending"}}pending{{else}}suspended{{end}}">{{.State}}</span>{{if .DecidedAt}} <span class="hint">by {{.DecidedBy}}{{with .DecisionMsg}}: {{.}}{{end}}</span>{{end}}</td>
+    </tr>
+    {{end}}
+  </table>
+  {{end}}
+</section>
+
+<section>
+  <h2>Sizes at {{.Site.Name}}</h2>
+  <p class="hint">What sessions here may use. {{if .CustomSizes}}Set here in the hub.{{else}}These come from the site's chart values; changing any of them here takes over all of them.{{end}} The site's own limits cap every size: up to {{or .Limits.MaxCPU "?"}} CPU, {{or .Limits.MaxMemory "?"}} memory, {{or .Limits.MaxEphemeralStorage "?"}} disk, {{if .Limits.MaxGPUs}}{{.Limits.MaxGPUs}} GPU(s) as {{join .Limits.GPUResources ", "}}{{else}}no GPUs{{end}}{{with .Limits.NodeSelectorKeys}}; nodes may be chosen by {{join . ", "}}{{end}} (<code>engine.site.capacity.limits</code> in the site's chart).</p>
+  {{$site := .Site.Name}}
+  <table>
+    <tr><th>Size</th><th>CPU</th><th>Memory</th><th>Disk</th><th>GPUs</th><th>Node</th><th></th></tr>
+    {{range .SizeRows}}
+    <tr>
+      <td><strong>{{.Name}}</strong>{{with .Problem}}<br><span class="state suspended">over the site's limits</span> <span class="hint">{{.}}</span>{{end}}</td>
+      <td>{{.CPU}}</td><td>{{.Memory}}</td><td>{{.EphemeralStorage}}</td>
+      <td>{{if .GPU.Count}}{{.GPU.Count}} × <code>{{.GPU.ResourceName}}</code>{{else}}—{{end}}</td>
+      <td>{{range $k, $v := .NodeSelector}}<code>{{$k}}={{$v}}</code> {{else}}—{{end}}</td>
+      <td><form method="post" action="/sites/{{$site}}/sizes/{{.Name}}/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}"><button type="submit" class="secondary">Remove</button></form></td>
+    </tr>
+    {{end}}
+  </table>
+  <details class="template-card">
+    <summary><strong>Add or change a size</strong> <span class="hint">(same name replaces it)</span></summary>
+    <form method="post" action="/sites/{{$site}}/sizes" class="inline">
+      <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}">
+      <label>Name <input name="size" required pattern="[a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?" placeholder="gpu-large" autocomplete="off"></label>
+      <label>CPU <input name="cpu" required placeholder="4" size="6"></label>
+      <label>Memory <input name="memory" required placeholder="16Gi" size="7"></label>
+      <label>Disk <input name="disk" required placeholder="20Gi" size="7"></label>
+      {{if .Limits.MaxGPUs}}
+      <label>GPUs <input name="gpus" type="number" min="0" max="{{.Limits.MaxGPUs}}" value="0" size="3"></label>
+      <label>GPU type <select name="gpuResource">{{range .Limits.GPUResources}}<option>{{.}}</option>{{end}}</select></label>
+      {{end}}
+      {{with .Limits.NodeSelectorKeys}}
+      <label>Node label <select name="selectorKey"><option value="">(any node)</option>{{range .}}<option>{{.}}</option>{{end}}</select></label>
+      <label>Value <input name="selectorValue" placeholder="NVIDIA-A100-SXM4-80GB"></label>
+      {{end}}
+      <button type="submit">Save size</button>
+    </form>
+  </details>
+</section>
+
+{{else if eq .Tab "networks"}}
+<section>
+  <h2>Networks sessions at {{.Site.Name}} may reach</h2>
+  <p class="hint">Sessions never reach the site's own cluster or private networks unless they're listed here or in the site's chart (<code>platform.networkPolicy.sessions.allowedNetworks</code>). {{with .HubAllowedWithin}}You may open ranges inside {{join . ", "}}.{{else}}This site doesn't let the hub open networks; its admins set <code>hubAllowedWithin</code> in its chart to allow it.{{end}} The site's agent checks every entry again.</p>
+  {{$site := .Site.Name}}
+  {{with .Networks}}
+  <table>
+    <tr><th>Name</th><th>Range</th><th>Ports</th><th></th></tr>
+    {{range .}}
+    <tr>
+      <td><strong>{{.Name}}</strong>{{with .Problem}}<br><span class="state suspended">not used</span> <span class="hint">{{.}}</span>{{end}}</td>
+      <td><code>{{.CIDR}}</code></td>
+      <td>{{range .Ports}}{{.Port}}{{if .EndPort}}-{{.EndPort}}{{end}}/{{or .Protocol "TCP"}} {{else}}all{{end}}</td>
+      <td><form method="post" action="/sites/{{$site}}/networks/{{.Name}}/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}"><button type="submit" class="secondary">Remove</button></form></td>
+    </tr>
+    {{end}}
+  </table>
+  {{end}}
+  {{if .HubAllowedWithin}}
+  <details class="template-card">
+    <summary><strong>Add or change a network</strong> <span class="hint">(same name replaces it)</span></summary>
+    <form method="post" action="/sites/{{$site}}/networks" class="inline">
+      <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}">
+      <label>Name <input name="network" required pattern="[A-Za-z0-9][A-Za-z0-9 ._-]{0,62}" placeholder="hpc-login" autocomplete="off"></label>
+      <label>Range <input name="cidr" required placeholder="10.20.0.0/24" size="18"></label>
+      <label>Ports <input name="ports" placeholder="22, 6000-6010 (blank: all)" size="20"></label>
+      <label>Protocol <select name="protocol"><option>TCP</option><option>UDP</option></select></label>
+      <button type="submit">Save network</button>
+    </form>
+  </details>
+  {{end}}
+</section>
+
+{{else if eq .Tab "limits"}}
+<section>
+  <h2>Limits at {{.Site.Name}}</h2>
+  <p class="hint">Blank means no limit. A launch must also fit the person's pool-wide limits.</p>
+  {{$site := .Site.Name}}
+  <table>
+    <tr><th>Applies to</th><th>Sessions</th><th>CPU</th><th>Memory</th><th>GPUs</th><th>Set by</th></tr>
+    {{range .TotalLimits}}<tr><td><strong>Everyone together</strong></td><td>{{count .MaxSessions}}</td><td>{{or .MaxCPU "—"}}</td><td>{{or .MaxMemory "—"}}</td><td>{{count .MaxGPUs}}</td><td>{{.UpdatedBy}} <span class="hint">{{ago .UpdatedAt}}</span></td></tr>{{end}}
+    {{with .DefaultPerson}}<tr><td><strong>Each person (default)</strong></td><td>{{count .MaxSessions}}</td><td>{{or .MaxCPU "—"}}</td><td>{{or .MaxMemory "—"}}</td><td>{{count .MaxGPUs}}</td><td></td></tr>{{end}}
+    {{range .PersonLimits}}{{if .Sub}}<tr><td><span title="{{.Sub}}">{{.Who}}</span></td><td>{{count .MaxSessions}}</td><td>{{or .MaxCPU "—"}}</td><td>{{or .MaxMemory "—"}}</td><td>{{count .MaxGPUs}}</td><td>{{.UpdatedBy}} <span class="hint">{{ago .UpdatedAt}}</span></td></tr>{{end}}{{end}}
+  </table>
+  <details class="template-card">
+    <summary><strong>Set limits here</strong></summary>
+    <form method="post" action="/sites/{{$site}}/limits" class="inline">
+      <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}">
+      <label>Applies to
+        <select name="scope"><option value="site">One person, or each person's default</option><option value="site-total">Everyone together</option></select>
+      </label>
+      <label class="grow">Person (email or subject; blank = the default) <input name="who" maxlength="320" autocomplete="off"></label>
+      <label>Sessions <input name="sessions" type="number" min="0" size="4" placeholder="no limit"></label>
+      <label>CPU <input name="cpu" size="6" placeholder="no limit"></label>
+      <label>Memory <input name="memory" size="7" placeholder="no limit"></label>
+      <label>GPUs <input name="gpus" type="number" min="0" size="4" placeholder="no limit"></label>
+      <button type="submit">Save</button>
+    </form>
+    <p class="hint">Saving again replaces those limits; all blank removes them (the built-in default of the site's sessions per person and no GPUs comes back). To let people use GPUs here, set a GPU limit above 0 for them, or as the default.</p>
+  </details>
+</section>
+<section>
+  <h2>Session timeouts at {{.Site.Name}}</h2>
+  <p class="hint">A session here stops after sitting idle this long (nothing sent from the browser: no typing, clicks or cells run; a computation left running in a closed tab counts as idle), and after running this long in all. The site inherits the pool's default unless you set its own. Its agent enforces them, and the site's chart (<code>publicPool.sessions.idleTimeout</code>, <code>maxLifetime</code>) can cap them whatever is set here. Changes apply to sessions launched from then on.</p>
+  {{with .Timeouts}}
+  <dl class="fields">
+    <dt>Idle</dt><dd><strong>{{timeout .Effective.Idle}}</strong> <span class="hint">{{from .Effective.IdleFrom}}</span></dd>
+    <dt>Longest run</dt><dd><strong>{{timeout .Effective.MaxLifetime}}</strong> <span class="hint">{{from .Effective.MaxLifetimeFrom}}</span></dd>
+    {{if or .IdleCap .MaxLifetimeCap}}<dt>This site's chart caps</dt><dd>idle {{timeout .IdleCap}}, longest run {{timeout .MaxLifetimeCap}}</dd>{{end}}
+  </dl>
+  <form method="post" action="/sites/{{$site}}/timeouts" class="inline">
+    <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}">
+    <label>Idle <input name="idle" size="7" value="{{timeoutPtr .Set.Idle}}" placeholder="the pool's"></label>
+    <label>Longest run <input name="max_lifetime" size="7" value="{{timeoutPtr .Set.MaxLifetime}}" placeholder="the pool's"></label>
+    <button type="submit">Save</button>
+  </form>
+  <p class="hint">A length such as 90m, 2h or 7d; 0 for no limit; blank to inherit the pool's default.</p>
+  {{end}}
+</section>
+
+{{else if eq .Tab "access"}}
+{{with .Requests}}
+<section>
+  <h2>Asking for access</h2>
+  <table>
+    <tr><th>Who</th><th>Note</th><th>Asked</th><th></th></tr>
+    {{range .}}
+    <tr>
+      <td title="{{.Sub}}">{{.Display}}</td>
+      <td>{{.Note}}</td>
+      <td title="{{ts .RequestedAt}}">{{ago .RequestedAt}}</td>
+      <td>
+        <form method="post" action="/access-requests/{{.ID}}/approve" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}"><button type="submit">Approve</button></form>
+        <form method="post" action="/access-requests/{{.ID}}/decline" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}"><button type="submit" class="secondary">Decline</button></form>
+      </td>
+    </tr>
+    {{end}}
+  </table>
+</section>
+{{end}}
+
+<section>
+  <h2>Give someone access</h2>
+  <form method="post" action="/sites/{{.Site.Name}}/access" class="inline">
+    <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}">
+    <label class="grow">Email (or subject) <input name="who" required maxlength="320" placeholder="researcher@university.edu" autocomplete="off"></label>
+    <label>Role
+      <select name="role">
+        <option value="user" selected>Site user (may launch)</option>
+        <option value="admin">Site admin (may launch and manage access)</option>
+      </select>
+    </label>
+    <button type="submit">Add</button>
+  </form>
+  <p class="hint">This also lets them sign in to the hub. Someone who hasn't signed in yet gets access when they first sign in with that verified email.</p>
+</section>
+
+<section>
+  <h2>Who may use {{.Site.Name}}</h2>
+  {{with .Members}}
+  <table>
+    <tr><th>Who</th><th>Role</th><th>Added</th><th></th></tr>
+    {{range .}}
+    <tr>
+      <td><strong>{{.Display}}</strong>{{if .Suspended}} <span class="state suspended">suspended</span>{{end}}<br><code class="fp hint">{{.Sub}}</code></td>
+      <td>{{if eq .Role "admin"}}<span class="kind invited">site admin</span>{{else if eq .Role "operator"}}<span class="kind local">pool operator</span> <span class="hint">by default</span>{{else}}<span class="kind local">site user</span>{{end}}</td>
+      <td title="{{ts .AddedAt}}">{{ago .AddedAt}} <span class="hint">by {{.AddedBy}}</span></td>
+      <td class="actions">
+        {{if eq .Role "admin"}}
+          <form method="post" action="/sites/{{$.Data.Site.Name}}/access/remove"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}"><input type="hidden" name="sub" value="{{.Sub}}"><input type="hidden" name="role" value="admin"><button type="submit" class="secondary">Make site user</button></form>
+        {{else}}
+          <form method="post" action="/sites/{{$.Data.Site.Name}}/access"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}"><input type="hidden" name="who" value="{{.Sub}}"><input type="hidden" name="role" value="admin"><button type="submit" class="secondary">Make admin</button></form>
+        {{end}}
+        {{if or (ne .Role "operator") (and $.Data.IsAdmin (ne .Sub $me))}}
+        <form method="post" action="/sites/{{$.Data.Site.Name}}/access/remove"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}"><input type="hidden" name="sub" value="{{.Sub}}"><input type="hidden" name="role" value="user"><button type="submit" class="danger">{{if eq .Sub $me}}Leave{{else}}Remove{{end}}</button></form>
+        {{end}}
+      </td>
+    </tr>
+    {{end}}
+  </table>
+  {{else}}<p class="empty">Nobody yet.</p>{{end}}
+  <p class="hint">Removing someone stops any sessions they have here.{{if .IsAdmin}} Because you're a site admin, a pool operator can't add them back; only a site admin can.{{end}}</p>
+</section>
+
+{{with .Pending}}
+<section>
+  <h2>Waiting for a first sign-in</h2>
+  <table>
+    <tr><th>Email</th><th>Role</th><th>Added by</th><th>Expires</th><th></th></tr>
+    {{range .}}
+    <tr>
+      <td>{{.Email}}</td>
+      <td>{{if eq .Role "admin"}}site admin{{else}}site user{{end}}</td>
+      <td>{{.AddedBy}}</td>
+      <td title="{{ts .ExpiresAt}}">{{until .ExpiresAt}}</td>
+      <td><form method="post" action="/access/pending/{{.ID}}/cancel"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}"><button type="submit" class="secondary">Withdraw</button></form></td>
+    </tr>
+    {{end}}
+  </table>
+</section>
+{{end}}
+
+{{with .Denials}}
+<section>
+  <h2>Removed by a site admin</h2>
+  <table>
+    <tr><th>Who</th><th>Removed by</th><th>When</th></tr>
+    {{range .}}<tr><td title="{{.Sub}}">{{.Display}}</td><td>{{.DeniedBy}}</td><td title="{{ts .DeniedAt}}">{{ago .DeniedAt}}</td></tr>{{end}}
+  </table>
+  <p class="hint">Pool operators can't give these people access here. A site admin adding them back lifts this.</p>
+</section>
+{{end}}
+
+{{with .Past}}
+<details class="history">
+  <summary>Past access requests <span class="hint">({{len .}})</span></summary>
+  <table>
+    <tr><th>Who</th><th>Status</th><th>Asked</th></tr>
+    {{range .}}<tr><td title="{{.Sub}}">{{.Display}}</td><td><span class="state {{.State}}">{{.State}}</span>{{with .DecidedBy}} <span class="hint">by {{.}}</span>{{end}}{{with .DecisionNote}} <span class="hint">· {{.}}</span>{{end}}</td><td title="{{ts .RequestedAt}}">{{ago .RequestedAt}}</td></tr>{{end}}
+  </table>
+</details>
+{{end}}
+
+{{else if eq .Tab "maintenance"}}
+{{$site := .Site.Name}}
+{{if or (eq .Site.State "left") (eq .Site.State "revoked")}}
+<section>
+  <h2>{{$site}} has left the pool</h2>
+  <p class="hint">Its agent can't connect any more and nobody can launch here. Joining again takes a new invitation and approval. Its settings and session history are kept until a pool operator deletes the site.</p>
+  {{if $op}}
+  <form method="post" action="/sites/{{$site}}/delete" class="inline">
+    <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}">
+    <label>Type <code>{{$site}}</code> to confirm <input name="confirm" required autocomplete="off" size="16"></label>
+    <button type="submit" class="danger">Delete {{$site}}</button>
+  </form>
+  <p class="hint">Deleting drops its access lists, apps, sizes, networks, limits, maintenance windows and session history. The audit log keeps everything that happened. The name is free again afterwards.</p>
+  {{end}}
+</section>
+{{else}}
+<section>
+  <h2>Maintenance windows</h2>
+  <p class="hint">A window shows its message at the top of every hub page, to everyone who may launch at {{$site}}, from the moment you schedule it. What it does starts at its start time: <strong>notice</strong> only tells people; <strong>cordon</strong> stops new sessions here and lets running ones finish; <strong>drain</strong> also stops the sessions running here. Ending the window lets sessions start again. People with sessions running here are emailed when the hub can send email.</p>
+  {{template "windows-table" (dict "Windows" .Windows "Now" $.Now "CSRF" $csrf "Return" $ret "Operator" $op "ShowSite" false)}}
+  <details class="template-card" open>
+    <summary><strong>Schedule maintenance</strong></summary>
+    <form method="post" action="/sites/{{$site}}/maintenance" class="inline">
+      <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}">
+      <label>Message <input name="message" required maxlength="500" size="48" placeholder="Cluster upgrade: save your work"></label>
+      <label>What happens <select name="action"><option value="notice">Notice only</option><option value="cordon">Cordon: no new sessions</option><option value="drain">Drain: stop sessions too</option></select></label>
+      <label>Starts in <input name="starts_in" type="number" min="0" value="0" size="5"> min <span class="hint">(0 = now)</span></label>
+      <label>or at <input name="starts_at" type="datetime-local"> <span class="hint">UTC</span></label>
+      <label>Lasts <input name="duration" type="number" min="1" size="5"> min <span class="hint">(empty: until you end it)</span></label>
+      <button type="submit">Schedule</button>
+    </form>
+  </details>
+</section>
+
+<section>
+  <h2>Leave the pool</h2>
+  <p class="hint">Removing {{$site}} takes it out of the pool: its agent can no longer connect, nobody can launch here, and joining again takes a new invitation and approval. Drain it first (schedule a drain starting now) so sessions end cleanly; {{if .Live}}<strong>{{.Live}} session(s) here haven't ended yet.</strong>{{else}}no sessions are running here now.{{end}} Afterwards, uninstall the Public Pool release from the cluster.</p>
+  <form method="post" action="/sites/{{$site}}/remove" class="inline">
+    <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}">
+    <label>Type <code>{{$site}}</code> to confirm <input name="confirm" required autocomplete="off" size="16"></label>
+    {{if .Live}}<label class="check"><input type="checkbox" name="force" value="1"> Remove anyway <span class="hint">(the agent is gone; its sessions are marked stopped)</span></label>{{end}}
+    <button type="submit" class="danger">Remove {{$site}} from the pool</button>
+  </form>
+</section>
+{{end}}
+
+{{else}}
+<section>
+  <h2>Cluster</h2>
+  <div class="gauges large">{{range .Gauges}}{{template "gauge" .}}{{end}}</div>
+  <p class="hint">What Public Pool sessions use at {{.Site.Name}} now, against what its Ready nodes hold (or its limit for everyone together, when it doesn't report its nodes). The nodes are shared with anything else the cluster runs, so this is an upper bound, not what's free.</p>
+  <dl class="fields">
+    <dt>Health</dt><dd><span class="phase {{.Health}}">{{.Health}}</span>{{if and (ne .Health "Ready") (ne .Health "Unreachable")}} <strong>No sessions launch here until every gating and blocking preflight check passes.</strong>{{end}}</dd>
+    {{with .Problems}}<dt>Failing checks</dt><dd><ul>{{range .}}<li><code>{{.ID}}</code> {{.Result}}: {{.Reason}}</li>{{end}}</ul><span class="hint">The site's agent logs each check's details and what to fix (<code>kubectl logs</code> on the agent; install/docs/preflight.md). Preflight runs again every couple of minutes while the site isn't Ready.</span></dd>{{end}}
+    <dt>Nodes</dt><dd>{{with .Capacity}}{{.Nodes}} ready node{{if ne .Nodes 1}}s{{end}}: {{cpu .CPU}} CPU, {{memory .Memory}} memory{{range $k, $v := .GPUs}}, {{$v}} × <code>{{$k}}</code>{{end}}{{else}}<span class="hint">not reported (the site's <code>engine.site.capacity.reportNodes</code> is off, or its agent is older)</span>{{end}}</dd>
+    <dt>Site admins</dt><dd>{{with .Site.Contacts}}{{join . ", "}}{{else}}<span class="hint">none</span>{{end}}</dd>
+    <dt>Joined</dt><dd><span title="{{ts .Site.EnrolledAt}}">{{ago .Site.EnrolledAt}}</span>{{with .Site.ApprovedBy}} <span class="hint">approved by {{.}}</span>{{end}}</dd>
+    <dt>Key fingerprint</dt><dd><code class="fp">{{.Site.Thumbprint}}</code></dd>
+    <dt>Hub keys</dt><dd>{{with .HubKeys}}{{if .Reported}}Trusts {{.Trusted}} of the hub's signing keys.{{range .Pending}}<br>{{if .Ours}}New key <code class="fp">{{.Kid}}</code> announced <span title="{{ts .Since}}">{{ago .Since}}</span>; the site accepts orders signed by it from {{ts .TrustedFrom}}.{{else}}<strong class="danger">A key this hub's key store didn't make, <code class="fp">{{.Kid}}</code>, was announced to this site <span title="{{ts .Since}}">{{ago .Since}}</span>, and would be trusted from {{ts .TrustedFrom}}.</strong> Someone signed an endorsement with the hub's key: treat the hub as compromised. Revoke its OpenBao role, rebuild it, and it stops publishing the key, which the site then drops (ADR-0031).{{end}}{{end}}{{else}}<span class="hint">not reported (the site's agent is older)</span>{{end}}{{end}}</dd>
+  </dl>
+  <dl class="fields">
+    <dt>In use now</dt><dd><strong>{{.InUse.Sessions}}</strong> session{{if ne .InUse.Sessions 1}}s{{end}}: {{.InUse.CPUString}} CPU, {{.InUse.MemoryString}} memory, {{.InUse.GPUs}} GPU{{if ne .InUse.GPUs 1}}s{{end}}</dd>
+  </dl>
+  {{with .People}}
+  <table>
+    <tr><th>Who's using it</th><th>Sessions</th><th>CPU</th><th>Memory</th><th>GPUs</th></tr>
+    {{range .}}<tr><td title="{{.Sub}}">{{.Who}}</td><td>{{.Sessions}}</td><td>{{.CPUString}}</td><td>{{.MemoryString}}</td><td>{{.GPUs}}</td></tr>{{end}}
+  </table>
+  {{end}}
+</section>
+{{end}}
+{{end}}
+{{end}}

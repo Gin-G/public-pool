@@ -1,0 +1,38 @@
+{{define "content"}}
+{{$csrf := .Session.CSRF}}
+{{with .Data}}
+<p class="back"><a href="/?tab=requests">← Requests &amp; invitations</a></p>
+<h1>Invitation for <em>{{.Invitation.SiteName}}</em> <span class="state {{.State}}">{{.State}}</span></h1>
+<dl class="fields">
+  <dt>For</dt><dd>{{.Invitation.Owner}}{{if not .Invitation.Claimed}} <span class="hint">(hasn't signed in yet)</span>{{end}}</dd>
+  <dt>Good until</dt><dd>{{ts .Invitation.ExpiresAt}} ({{until .Invitation.ExpiresAt}})</dd>
+  <dt>Created by</dt><dd>{{.Invitation.CreatedBy}}, {{ago .Invitation.CreatedAt}}</dd>
+  {{with .Invitation.Note}}<dt>Note</dt><dd>{{.}}</dd>{{end}}
+</dl>
+
+{{if eq .State "unused"}}
+<section>
+<h2>Let them know</h2>
+{{if .MailOn}}
+  {{if .Email}}
+  <p>This hub emails invitations. The message below goes to <strong>{{.Email}}</strong>; it holds nothing secret{{if not .Open}}, and the invitation is what lets them sign in{{end}}.</p>
+  <form method="post" action="/invitations/{{.Invitation.ID}}/send">
+    <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="/invitations/{{.Invitation.ID}}">
+    <button type="submit">Send email{{if $.Flash}} again{{end}}</button>
+  </form>
+  {{else}}
+  <p>No email address is known for this person, so send the message below yourself.</p>
+  {{end}}
+{{else}}
+<p>This hub doesn't send email (<code>engine.hub.email</code> is off). Send this yourself, by any channel; it holds nothing secret{{if not .Open}}, and the invitation is what lets them sign in to this hub{{end}}.</p>
+{{end}}
+<p><strong>Subject:</strong> {{.Subject}}</p>
+<pre>{{.Message}}</pre>
+<form method="post" action="/invitations/{{.Invitation.ID}}/revoke">
+  <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="/invitations/{{.Invitation.ID}}">
+  <button type="submit" class="secondary">Revoke</button>
+</form>
+</section>
+{{end}}
+{{end}}
+{{end}}

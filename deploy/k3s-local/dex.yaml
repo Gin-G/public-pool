@@ -1,0 +1,108 @@
+# Dex: a local OIDC identity provider standing in for CILogon on k3s
+# (deploy/k3s-local/README.md). Applied by hub-setup.sh.
+#
+# Test users (password for all: public-pool-dev):
+#   operator@example.org    pool operator (its subject is in values.yaml bootstrapOperators)
+#   researcher@example.org  not an operator: plays the site admin (asks to host, confirms codes)
+#   other@example.org       not an operator, not invited: must not be able to confirm anything
+# Development only: in-memory storage, static users, static client.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dex
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dex
+  namespace: dex
+data:
+  config.yaml: |
+    issuer: https://dex.k3s.localhost
+    storage:
+      type: memory
+    web:
+      http: 0.0.0.0:5556
+    oauth2:
+      skipApprovalScreen: true
+    staticClients:
+      - id: public-pool-hub
+        name: Public Pool hub
+        secretEnv: HUB_CLIENT_SECRET
+        redirectURIs: [https://pool.k3s.localhost/auth/callback]
+    enablePasswordDB: true
+    staticPasswords:
+      - email: operator@example.org
+        username: operator
+        userID: rp-operator-1
+        hash: "$2a$10$V3NVMKrNVvJhA4r2GqcncO7jKPiADjYDctODotLgWN3.51cLvcDSy"
+      - email: researcher@example.org
+        username: researcher
+        userID: rp-researcher-1
+        hash: "$2a$10$V3NVMKrNVvJhA4r2GqcncO7jKPiADjYDctODotLgWN3.51cLvcDSy"
+      - email: other@example.org
+        username: other
+        userID: rp-other-1
+        hash: "$2a$10$V3NVMKrNVvJhA4r2GqcncO7jKPiADjYDctODotLgWN3.51cLvcDSy"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dex
+  namespace: dex
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: dex } }
+  template:
+    metadata: { labels: { app: dex } }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: dex
+          image: ghcr.io/dexidp/dex:v2.46.1
+          command: [/usr/local/bin/dex, serve, /etc/dex/config.yaml]
+          env:
+            - name: HUB_CLIENT_SECRET
+              valueFrom: { secretKeyRef: { name: dex-hub-client, key: client-secret } }
+          ports: [{ name: http, containerPort: 5556 }]
+          readinessProbe:
+            httpGet: { path: /.well-known/openid-configuration, port: http }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: config, mountPath: /etc/dex, readOnly: true }
+      volumes:
+        - name: config
+          configMap: { name: dex }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dex
+  namespace: dex
+spec:
+  selector: { app: dex }
+  ports: [{ name: http, port: 80, targetPort: http }]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: dex
+  namespace: dex
+spec:
+  tls:
+    - hosts: [dex.k3s.localhost]
+      secretName: k3s-local-tls
+  rules:
+    - host: dex.k3s.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: dex, port: { name: http } } }

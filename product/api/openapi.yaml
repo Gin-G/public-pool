@@ -1,0 +1,693 @@
+# Public Pool — product API (Phase 0 DRAFT; schema only, nothing implemented)
+#
+# Research-specific API served by the hub's product services (Python/FastAPI,
+# ADR-0006): login, dataset catalog search, placement by dataset, sessions,
+# user environment profiles, audit and pilot metrics. The portal is its only
+# browser client.
+#
+# Also defines payload schemas the product registers with the engine:
+#   - work-order payloadType `session.v1` / `session-stop.v1`
+#   - published-resource kind `datasets` (DatasetCatalogEntry; metadata only)
+#
+# Authorization: DEFAULT DENY via `x-public-pool-roles`. Roles: anonymous,
+# researcher, site-agent (own site), site-admin (own site), pool-operator,
+# hub-internal. Matrix: docs/security/authz-matrix.md.
+openapi: 3.1.0
+info:
+  title: Public Pool product API
+  version: 0.1.0-draft
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+servers:
+  - url: https://pool.example.org/api/v1
+    description: Example hub
+tags:
+  - name: auth
+  - name: datasets
+  - name: sites
+  - name: sessions
+  - name: environments
+  - name: admin
+
+security:
+  - portalSession: []
+
+paths:
+  /auth/login:
+    get:
+      operationId: login
+      x-public-pool-listener: [public]
+      tags: [auth]
+      summary: Start OIDC login (CILogon by default; generic OIDC for CI)
+      description: TODO(verify) how ACCESS is preselected at CILogon (publicPool.auth.accessIdP).
+      security: [{}]
+      x-public-pool-roles:
+        - { role: anonymous, scope: pool }
+      parameters:
+        - { name: returnTo, in: query, schema: { type: string } }
+      responses:
+        '302': { description: Redirect to the IdP }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/callback:
+    get:
+      operationId: authCallback
+      summary: OIDC sign-in callback
+      x-public-pool-listener: [public]
+      tags: [auth]
+      security: [{}]
+      x-public-pool-roles:
+        - { role: anonymous, scope: "valid OIDC state/nonce" }
+      parameters:
+        - { name: code, in: query, required: true, schema: { type: string } }
+        - { name: state, in: query, required: true, schema: { type: string } }
+      responses:
+        '302': { description: Sets the portal session cookie and redirects }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/logout:
+    post:
+      operationId: logout
+      summary: Sign out
+      x-public-pool-listener: [public]
+      tags: [auth]
+      x-public-pool-roles:
+        - { role: researcher, scope: self }
+        - { role: site-admin, scope: self }
+        - { role: pool-operator, scope: self }
+      responses:
+        '204': { description: Logged out (portal session ended; running sessions unaffected) }
+
+  /me:
+    get:
+      operationId: getMe
+      x-public-pool-listener: [public]
+      tags: [auth]
+      summary: Who am I — pool identity (sub), roles, and claims the hub holds
+      description: Shows the `sub` users need for site identity maps (install/docs/quickstart.md step 3b).
+      x-public-pool-roles:
+        - { role: researcher, scope: self }
+        - { role: site-admin, scope: self }
+        - { role: pool-operator, scope: self }
+      responses:
+        '200':
+          description: Current user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /datasets:
+    get:
+      operationId: searchDatasets
+      x-public-pool-listener: [public]
+      tags: [datasets]
+      summary: Search the aggregated dataset catalog (metadata only)
+      x-public-pool-roles:
+        - { role: researcher, scope: "datasets visible to caller" }
+        - { role: pool-operator, scope: pool }
+        - { role: site-admin, scope: "datasets visible to caller" }
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: site, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Matching datasets
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Dataset' }
+                  nextCursor: { type: string }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /datasets/{datasetId}:
+    parameters:
+      - $ref: '#/components/parameters/DatasetId'
+    get:
+      operationId: getDataset
+      summary: Get one dataset from the catalog
+      x-public-pool-listener: [public]
+      tags: [datasets]
+      x-public-pool-roles:
+        - { role: researcher, scope: "datasets visible to caller" }
+        - { role: pool-operator, scope: pool }
+        - { role: site-admin, scope: "datasets visible to caller" }
+      responses:
+        '200':
+          description: Dataset with the sites that host it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Dataset' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /datasets/{datasetId}/placements:
+    parameters:
+      - $ref: '#/components/parameters/DatasetId'
+    get:
+      operationId: listEligibleSites
+      x-public-pool-listener: [public]
+      tags: [datasets]
+      summary: Sites that host this dataset and that this user can launch at
+      x-public-pool-roles:
+        - { role: researcher, scope: self }
+        - { role: site-admin, scope: self }
+        - { role: pool-operator, scope: self }
+      parameters:
+        - { name: interface, in: query, schema: { $ref: '#/components/schemas/Interface' } }
+        - { name: flavor, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Eligible sites (ranked) and reasons others are not eligible
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EligibleSites' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /sites:
+    get:
+      operationId: listSites
+      x-public-pool-listener: [public]
+      tags: [sites]
+      summary: Site list with status, as researchers see it
+      x-public-pool-roles:
+        - { role: researcher, scope: "active sites" }
+        - { role: site-admin, scope: "active sites + own site detail" }
+        - { role: pool-operator, scope: pool }
+      responses:
+        '200':
+          description: Sites
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SiteSummary' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /sessions:
+    post:
+      operationId: launchSession
+      x-public-pool-listener: [public]
+      tags: [sessions]
+      summary: Launch a session (hub authorizes, then the site enforces)
+      x-public-pool-roles:
+        - { role: researcher, scope: self }
+        - { role: site-admin, scope: self }
+        - { role: pool-operator, scope: self }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LaunchRequest' }
+      responses:
+        '202':
+          description: Work order issued; poll getSession
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        default: { $ref: '#/components/responses/Problem' }
+    get:
+      operationId: listMySessions
+      summary: List your sessions
+      x-public-pool-listener: [public]
+      tags: [sessions]
+      x-public-pool-roles:
+        - { role: researcher, scope: self }
+        - { role: site-admin, scope: self }
+        - { role: pool-operator, scope: self }
+      parameters:
+        - { name: state, in: query, schema: { $ref: '#/components/schemas/SessionPhase' } }
+      responses:
+        '200':
+          description: The caller's sessions
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Session' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /sessions/{sessionId}:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    get:
+      operationId: getSession
+      summary: Get one of your sessions
+      x-public-pool-listener: [public]
+      tags: [sessions]
+      x-public-pool-roles:
+        - { role: researcher, scope: own-session }
+      responses:
+        '200':
+          description: Session
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: stopSession
+      x-public-pool-listener: [public]
+      tags: [sessions]
+      summary: Stop a session (issues a session-stop.v1 work order)
+      x-public-pool-roles:
+        - { role: researcher, scope: own-session }
+      responses:
+        '202': { description: Stopping }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /me/environment:
+    get:
+      operationId: getEnvironmentProfile
+      summary: Get your environment profile
+      x-public-pool-listener: [public]
+      tags: [environments]
+      x-public-pool-roles:
+        - { role: researcher, scope: self }
+      responses:
+        '200':
+          description: Pointer to the user's profile and its last validated render
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnvironmentProfileRecord' }
+        '404': { $ref: '#/components/responses/Problem' }
+    put:
+      operationId: putEnvironmentProfile
+      x-public-pool-listener: [public]
+      tags: [environments]
+      summary: Set the pointer to the user's own profile repo (hub stores pointer + validated render only)
+      x-public-pool-roles:
+        - { role: researcher, scope: self }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EnvironmentProfileRef' }
+      responses:
+        '200':
+          description: Stored and validated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnvironmentProfileRecord' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deleteEnvironmentProfile
+      summary: Delete your environment profile
+      x-public-pool-listener: [public]
+      tags: [environments]
+      x-public-pool-roles:
+        - { role: researcher, scope: self }
+      responses:
+        '204': { description: Removed (sessions use the site default environment) }
+
+  /me/environment:validate:
+    post:
+      operationId: validateEnvironmentProfile
+      x-public-pool-listener: [public]
+      tags: [environments]
+      summary: Validate a profile without storing it
+      x-public-pool-roles:
+        - { role: researcher, scope: self }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EnvironmentProfileRef' }
+      responses:
+        '200':
+          description: Validation result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnvironmentValidation' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /admin/audit:
+    get:
+      operationId: listAuditEvents
+      summary: List audit events
+      x-public-pool-listener: [public]
+      tags: [admin]
+      x-public-pool-roles:
+        - { role: pool-operator, scope: pool }
+        - { role: site-admin, scope: own-site }
+        - { role: researcher, scope: "own events" }
+      parameters:
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+        - { name: site, in: query, schema: { type: string } }
+        - { name: actor, in: query, schema: { type: string } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Audit events
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/AuditEvent' }
+                  nextCursor: { type: string }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /admin/metrics/pilot:
+    get:
+      operationId: getPilotMetrics
+      x-public-pool-listener: [public]
+      tags: [admin]
+      summary: Pilot metrics (docs/pilot-log.md)
+      x-public-pool-roles:
+        - { role: pool-operator, scope: pool }
+        - { role: site-admin, scope: own-site }
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+      responses:
+        '200':
+          description: Aggregated metrics
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PilotMetrics' }
+        default: { $ref: '#/components/responses/Problem' }
+
+components:
+  securitySchemes:
+    portalSession:
+      type: apiKey
+      in: cookie
+      name: rp_session
+      description: Portal session cookie set after OIDC login.
+
+  parameters:
+    DatasetId:
+      name: datasetId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/DatasetId' }
+    SessionId:
+      name: sessionId
+      in: path
+      required: true
+      schema: { type: string }
+
+  responses:
+    Problem:
+      description: Error (RFC 9457)
+      content:
+        application/problem+json:
+          schema:
+            type: object
+            properties:
+              type: { type: string }
+              title: { type: string }
+              status: { type: integer }
+              detail: { type: string }
+              reason: { $ref: '#/components/schemas/RejectionReason' }
+
+  schemas:
+    DatasetId:
+      type: string
+      pattern: '^[a-z0-9]([-a-z0-9.]{0,61}[a-z0-9])?$'
+
+    Interface:
+      type: string
+      description: Phase 1 ships terminal and codeServer; jupyterlab and desktop follow (ADR-0007).
+      enum: [terminal, codeServer, jupyterlab, desktop]
+
+    AccessRule:
+      description: |
+        Dataset access rule. Only `public` and `group` exist. `project` is
+        reserved pending ADR-0005 and is rejected.
+      oneOf:
+        - type: object
+          required: [rule]
+          additionalProperties: false
+          properties:
+            rule: { const: public }
+        - type: object
+          required: [rule, group]
+          additionalProperties: false
+          properties:
+            rule: { const: group }
+            group: { type: string, description: "Site POSIX group name" }
+
+    DatasetCatalogEntry:
+      type: object
+      description: |
+        Published-resource item for kind `datasets` (engine publishResources).
+        METADATA ONLY: mount details never leave the site.
+      required: [id, title, access]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/DatasetId' }
+        title: { type: string }
+        description: { type: string }
+        size: { type: string, description: "Kubernetes quantity, e.g. 20Gi" }
+        access: { $ref: '#/components/schemas/AccessRule' }
+        externalRecord: { type: string, format: uri, description: "CKAN/STAC record (ADR-0008)" }
+        readOnly: { type: boolean, default: true }
+
+    Dataset:
+      type: object
+      required: [id, title, sites]
+      properties:
+        id: { $ref: '#/components/schemas/DatasetId' }
+        title: { type: string }
+        description: { type: string }
+        size: { type: string }
+        externalRecord: { type: string, format: uri }
+        sites:
+          type: array
+          items:
+            type: object
+            required: [site, access]
+            properties:
+              site: { type: string }
+              access: { $ref: '#/components/schemas/AccessRule' }
+              status: { type: string, enum: [available, degraded, unavailable] }
+
+    SiteSummary:
+      type: object
+      required: [name, status]
+      properties:
+        name: { type: string }
+        organization: { type: string }
+        status: { type: string, enum: [available, degraded, draining, unavailable] }
+        interfaces:
+          type: array
+          items: { $ref: '#/components/schemas/Interface' }
+        flavors:
+          type: array
+          items: { type: string }
+        onboardingURL: { type: string, format: uri, description: "Where to request an account at this site" }
+
+    EligibleSites:
+      type: object
+      required: [eligible]
+      properties:
+        eligible:
+          type: array
+          items:
+            type: object
+            required: [site]
+            properties:
+              site: { type: string }
+              score: { type: number }
+        ineligible:
+          type: array
+          items:
+            type: object
+            properties:
+              site: { type: string }
+              reason: { $ref: '#/components/schemas/RejectionReason' }
+
+    LaunchRequest:
+      type: object
+      required: [template]
+      properties:
+        template: { type: string, description: "A template from the hub's catalog that the site offers (ADR-0019)" }
+        flavor: { type: string, description: "One of the template's sizes at the site; omitted means its first" }
+        datasets:
+          type: array
+          items: { $ref: '#/components/schemas/DatasetId' }
+        site: { type: string, description: "Omit to let placement pick" }
+        useEnvironmentProfile: { type: boolean, default: true }
+
+    SessionPhase:
+      type: string
+      enum: [Requested, Rejected, Scheduling, Starting, Running, Stopping, Stopped, Failed, Lost]
+
+    Session:
+      type: object
+      required: [id, site, interface, phase, createdAt]
+      properties:
+        id: { type: string }
+        site: { type: string }
+        interface: { $ref: '#/components/schemas/Interface' }
+        flavor: { type: string }
+        datasets:
+          type: array
+          items: { $ref: '#/components/schemas/DatasetId' }
+        phase: { $ref: '#/components/schemas/SessionPhase' }
+        reason: { $ref: '#/components/schemas/RejectionReason' }
+        message: { type: string }
+        url: { type: string, format: uri }
+        createdAt: { type: string, format: date-time }
+        startedAt: { type: string, format: date-time }
+        endsBy: { type: string, format: date-time, description: "maxLifetime deadline" }
+
+    RejectionReason:
+      type: string
+      description: |
+        Reason codes shared by hub and site. Shown to users, recorded for pilot
+        metrics. Details (UIDs, mount paths) stay at the site.
+      enum:
+        - unmapped              # identity-mapping F1
+        - invalid-mapping       # mapping failed validation (uid floor, unknown gid, ...)
+        - dataset-denied        # access rule not satisfied at the site (F7)
+        - provider-unavailable  # mapping provider down; fail closed (F9)
+        - idmap-mismatch        # NFSv4 idmap / owner check failed (F2)
+        - policy-denied         # site allow/deny list or other local policy
+        - capacity              # quota / maxSessions / flavor unavailable
+        - drain                 # site draining
+        - image-not-allowed     # environment image not from an allowed registry/digest
+
+    SessionWorkOrderPayload:
+      type: object
+      description: |
+        Work-order payload for payloadType `session.v1`. INTENT ONLY: the site
+        renders the pod from its own templates; nothing here can express a pod
+        spec, privileges, host paths, or a UID.
+      required: [sessionId, subject, interface, flavor, timeouts]
+      additionalProperties: false
+      properties:
+        sessionId: { type: string }
+        subject:
+          type: object
+          required: [sub]
+          additionalProperties: false
+          properties:
+            sub: { type: string, description: "Pool identity (OIDC sub)" }
+            claims:
+              type: object
+              description: Only claims the site listed in engine.site.policy.requiredClaims (identity-mapping Q3).
+              additionalProperties: { type: string }
+        interface: { $ref: '#/components/schemas/Interface' }
+        flavor: { type: string }
+        datasets:
+          type: array
+          items: { $ref: '#/components/schemas/DatasetId' }
+        environment:
+          type: object
+          additionalProperties: false
+          properties:
+            ref: { type: string, description: "Git URL + revision of the user's profile" }
+            renderDigest: { type: string, pattern: '^sha256:[a-f0-9]{64}$', description: "Digest of the hub-validated render" }
+            image: { type: string, pattern: '@sha256:[a-f0-9]{64}$', description: "Base image by digest" }
+        timeouts:
+          type: object
+          required: [idle, maxLifetime]
+          additionalProperties: false
+          properties:
+            idle: { type: string, description: "Requested; site caps by its own policy" }
+            maxLifetime: { type: string }
+        route:
+          type: object
+          additionalProperties: false
+          properties:
+            host: { type: string, description: "Per-session host name assigned by the hub" }
+
+    SessionStopPayload:
+      type: object
+      description: Payload for payloadType `session-stop.v1`.
+      required: [sessionId, cause]
+      additionalProperties: false
+      properties:
+        sessionId: { type: string }
+        cause: { type: string, enum: [user, operator, siteLeaving, revoked] }
+
+    EnvironmentProfileRef:
+      type: object
+      required: [repo]
+      properties:
+        repo: { type: string, description: "Git URL of a repo the user owns" }
+        revision: { type: string, description: "Branch, tag, or commit (pinned to a commit at render)" }
+        path: { type: string, default: public-pool/profile.yaml }
+
+    EnvironmentProfileRecord:
+      type: object
+      properties:
+        ref: { $ref: '#/components/schemas/EnvironmentProfileRef' }
+        resolvedCommit: { type: string }
+        renderDigest: { type: string }
+        validatedAt: { type: string, format: date-time }
+        validation: { $ref: '#/components/schemas/EnvironmentValidation' }
+
+    EnvironmentValidation:
+      type: object
+      required: [valid]
+      properties:
+        valid: { type: boolean }
+        errors:
+          type: array
+          items: { type: string }
+        warnings:
+          type: array
+          items: { type: string }
+
+    Me:
+      type: object
+      required: [sub, roles]
+      properties:
+        sub: { type: string }
+        displayName: { type: string }
+        idp: { type: string }
+        roles:
+          type: array
+          items: { type: string, enum: [researcher, site-admin, pool-operator] }
+        adminOfSites:
+          type: array
+          items: { type: string }
+
+    AuditEvent:
+      type: object
+      required: [time, actor, action, outcome]
+      properties:
+        time: { type: string, format: date-time }
+        actor: { type: string }
+        role: { type: string }
+        action: { type: string, description: "operationId or internal action" }
+        target: { type: string }
+        site: { type: string }
+        outcome: { type: string, enum: [allowed, denied, succeeded, failed] }
+        reason: { type: string }
+
+    PilotMetrics:
+      type: object
+      description: docs/pilot-log.md fields
+      properties:
+        sites: { type: integer }
+        organizations: { type: integer }
+        datasets: { type: integer }
+        datasetBytes: { type: integer }
+        sessionsLaunched: { type: integer }
+        sessionDurationSeconds:
+          type: object
+          properties:
+            p50: { type: number }
+            p90: { type: number }
+        installToFirstSessionSeconds:
+          type: object
+          additionalProperties: { type: number }
+          description: Per site
+        failures:
+          type: object
+          additionalProperties: { type: integer }
+          description: Count by reason code (incl. preflight check IDs)

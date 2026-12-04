@@ -1,0 +1,67 @@
+# Public Pool — native session pod template (Phase 0: annotated illustration).
+#
+# The site renders this from SITE-OWNED values; nothing here comes from the
+# hub as a pod spec (work orders carry intent only — docs/architecture.md §6).
+# Placeholders in <angle brackets> are filled by the native backend:
+#   identity  → product/identity provider (install/docs/identity-mapping.md §6)
+#   datasets  → DatasetMount objects resolved from the site catalog
+#   images    → publicPool.sessions.images / UserEnvironment (by digest)
+# Final templating mechanism: ADR-0010. Interfaces: ADR-0007.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: <session-id>
+  namespace: <session-namespace>          # tenancy provider: namespaces | capsule
+  labels:
+    app.kubernetes.io/part-of: public-pool
+    public-pool.io/session: <session-id>
+    public-pool.io/interface: codeServer
+spec:
+  automountServiceAccountToken: false     # no Kubernetes API access by default
+  enableServiceLinks: false
+  hostUsers: true                         # mapped UID must reach NFS as-is (identity-mapping §6.3)
+  restartPolicy: Never
+  securityContext:                        # identity-mapping §6.1
+    runAsNonRoot: true
+    runAsUser: <uid>                      # e.g. 20001
+    runAsGroup: <gid>                     # e.g. 20001
+    supplementalGroups: [<gid>, ...]      # e.g. [30010, 30042]
+    # Always set (ADR-0026). A node whose runtime can't honour it rejects the
+    # pod (SupplementalGroupsPolicyNotSupported); the agent reports that.
+    # TODO(verify): runtime minimums (containerd 2.0+, CRI-O 1.31+).
+    supplementalGroupsPolicy: Strict
+    seccompProfile: { type: RuntimeDefault }
+    # NOTE: no fsGroup — never set on dataset volumes (identity-mapping §6.2).
+  initContainers:
+    - name: env-init                      # passwd/group overlay + user environment profile
+      image: <interface-or-user-image@sha256:...>
+      command: ["/opt/public-pool/init"]   # TODO(ADR-0004): overlay mechanism (nss_wrapper vs files)
+      securityContext: &restricted
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: false     # TODO: evaluate true + writable overlays
+        capabilities: { drop: [ALL] }
+      volumeMounts:
+        - { name: identity, mountPath: /opt/public-pool/identity, readOnly: true }
+        - { name: scratch, mountPath: /home/<username> }
+  containers:
+    - name: interface                     # terminal or code-server, listens on localhost only
+      image: <interface-or-user-image@sha256:...>
+      securityContext: *restricted
+      resources:                          # from the requested flavor (site SiteOffer)
+        requests: { cpu: "<cpu>", memory: "<memory>", ephemeral-storage: "<ephemeralStorage>" }
+        limits:   { cpu: "<cpu>", memory: "<memory>", ephemeral-storage: "<ephemeralStorage>" }
+      volumeMounts:
+        - { name: scratch, mountPath: /home/<username> }
+        - { name: ds-<dataset-id>, mountPath: /data/<dataset-id>, readOnly: true }
+    - name: auth-proxy                    # validates hub-issued session token (threat model T-4)
+      image: ghcr.io/gin-g/public-pool-auth-proxy:<chart appVersion>
+      securityContext: *restricted
+      ports:
+        - { name: http, containerPort: 8443 }
+  volumes:
+    - name: identity
+      configMap: { name: <session-id>-identity }   # rendered passwd/group lines
+    - name: scratch
+      emptyDir: { sizeLimit: <platform.storage.sessionScratch.size> }   # or a per-session PVC
+    - name: ds-<dataset-id>               # one per DatasetMount; source resolved at the site
+      nfs: { server: <server>, path: <path>, readOnly: true }   # mount options from node config
