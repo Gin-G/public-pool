@@ -14,7 +14,6 @@ import (
 
 	"github.com/Gin-G/public-pool-src/engine/api"
 	"github.com/Gin-G/public-pool-src/engine/hub/limits"
-	"github.com/Gin-G/public-pool-src/engine/hub/templates"
 	"github.com/Gin-G/public-pool-src/engine/hub/workorders"
 	"github.com/Gin-G/public-pool-src/engine/keys"
 )
@@ -72,39 +71,17 @@ func TestSiteImagePins(t *testing.T) {
 	op := e.signIn("op-sub", "op@example.org", time.Minute)
 	e.signIn("ann-sub", "ann@uni.example", time.Minute)
 	e.activeSite("alpha", "ann-sub")
-	if err := e.c.cfg.Templates.SyncOfficial(context.Background(), templates.Official); err != nil {
-		t.Fatal(err)
-	}
-	tpls, err := e.c.cfg.Templates.List(context.Background())
-	if err != nil || len(tpls) == 0 {
-		t.Fatalf("catalog: %v", err)
-	}
-	var jl string
-	for _, tp := range tpls {
-		if tp.Kind == "jupyterlab" {
-			jl = tp.Image
-		}
-	}
-	repo := jl[:strings.IndexAny(jl, ":@")]
+	const repo = "docker.io/codercom/code-server"
 	pin := repo + ":older@sha256:" + strings.Repeat("5", 64)
-	offer := func(pinnedOnly bool) {
-		t.Helper()
-		b, _ := json.Marshal(map[string]any{"phase": "Ready", "kinds": []string{"jupyterlab", "terminal"},
-			"allowedRegistries": []string{"quay.io", "docker.io"}, "flavors": []map[string]string{{"name": "small", "cpu": "1", "memory": "1Gi"}},
-			"imagePins": []string{pin}, "pinnedOnly": pinnedOnly})
-		if _, err := e.svc.Store.Pool.Exec(context.Background(), "UPDATE engine.sites SET offer = $1, last_seen = now() WHERE name = 'alpha'", b); err != nil {
-			t.Fatal(err)
-		}
-	}
-	offer(false)
+	e.siteOffer("alpha", map[string]any{"imagePins": []string{pin}})
 	page := op.get("/sites/alpha?tab=apps").Body.String()
 	if !strings.Contains(page, "runs its own version") || !strings.Contains(page, pin) {
 		t.Fatal("the site page doesn't show the site's own version")
 	}
-	if tab := op.get("/?tab=templates").Body.String(); !strings.Contains(tab, "Another version at alpha") {
-		t.Fatal("the Templates tab doesn't flag the site's version")
+	if tab := op.get("/?tab=templates").Body.String(); !strings.Contains(tab, pin) {
+		t.Fatal("the Templates tab doesn't show the version the site runs")
 	}
-	offer(true)
+	e.siteOffer("alpha", map[string]any{"imagePins": []string{pin}, "pinnedOnly": true})
 	if page := op.get("/sites/alpha?tab=apps").Body.String(); !strings.Contains(page, "pins none for") {
 		t.Fatal("with pinnedOnly, an unpinned template isn't shown as blocked")
 	}

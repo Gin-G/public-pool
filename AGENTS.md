@@ -31,7 +31,7 @@ Start with: [`README.md`](README.md), [`docs/architecture.md`](docs/architecture
 | Path | What |
 |---|---|
 | `engine/` | Generic "pool of Kubernetes clusters" machinery (Go): enrollment, DPoP proofs (`proof`), signing keys in OpenBao (`keys`, `openbao`), signed work orders (`orderjws`, agent-side checks in `agent/orderauth`), session egress rules (`netguard`), work orders, tunnel, hub console, access/roles, limits, maintenance windows and site removal (`hub/maintenance`), agent runtime, preflight, CRDs, engine OpenAPI |
-| `product/` | Research features: Python/FastAPI services (`services/`), session backend (`sessions/native`, Go), identity mapping (`identity/`), product CRDs and OpenAPI |
+| `product/` | Product features: Python/FastAPI services (`services/`), session backend (`sessions/native`, Go; kinds `codeServer`, `terminal`, `desktop`, `jupyterlab`, `web`), the desktop image (`images/desktop`), identity mapping (`identity/`), product CRDs and OpenAPI |
 | `cmd/` | Binaries wiring engine + product: `public-pool-hub`, `public-pool-agent`, `public-pool` CLI |
 | `install/` | Submodule: the install repository (chart, examples, guides) |
 | `charts/public-pool/` | The one Helm chart, `role: hub \| site \| hub+site` (symlink into `install/`) |
@@ -54,6 +54,11 @@ Start with: [`README.md`](README.md), [`docs/architecture.md`](docs/architecture
   device-code confirmation, and operator approval (ADR-0014).
 - **Session pods stay Pod Security `restricted`** (non-root, mapped UID, all
   capabilities dropped, no SA token, no hostPath).
+- **Sites own their templates** (ADR-0034). A site's chart templates run as
+  the site wrote them, whatever an order says; console templates only within
+  the site's `console`, `allowedRegistries` and `requireDigest`. The hub keeps
+  no catalog: operators may only ban. Never add a way for the hub to define
+  or change what a site runs.
 - **A site's image pins win** (ADR-0032): a template image from a pinned
   repository runs as the site's pin, and the fence enforces it.
 - **The admission fence encodes what the agent creates** (ADR-0028 §2). Any
@@ -213,8 +218,7 @@ them, and remove an entry here (and fix the doc) when the code lands:
   `Unreachable` is computed.
 - **Portable workspaces and the Profile page** (ADR-0025): design only; no
   object-storage home, STS, sync sidecar or profile editor yet.
-- **ADR-0028 leftovers:** templates saved before it with a tag only stay
-  until edited (sites requiring digests don't offer them); the bundled
+- **ADR-0028 leftovers:** the bundled
   OpenBao still automounts the default token (its Kubernetes auth reads it;
   it may only call TokenReview); the hub/agent egress policies are verified
   on k3s's policy controller only (`restrictEgress: false` for CNIs that
@@ -239,6 +243,11 @@ them, and remove an entry here (and fix the doc) when the code lands:
   (cosign keyless), with SBOM and provenance, and everything is pinned
   (ADR-0027 §6). Not yet: reproducible builds checked independently,
   verifying subchart tarballs.
+- **GPU gaming desktop** (ADR-0035): spike notes only. The built-in desktop
+  is noVNC (no GPU encoding, no WebRTC, no game controllers); Steam's
+  sandbox needs user namespaces the fence doesn't allow.
+- **Desktop clipboard and file transfer** (ADR-0034): not checked or
+  configurable.
 - **Rate limits and audit coverage** (authz-matrix rules 4-5): only join-code
   requests and code lookups and confirmations are rate-limited; denials aren't audited.
 - **Values nothing reads**: `publicPool.auth.*` (except `existingSecret`,

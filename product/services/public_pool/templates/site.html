@@ -29,7 +29,7 @@
   <p class="empty">
     {% if not o.access %}{% if user.operator %}A site admin removed you from this site, so operators can't launch here; only one of its admins can add you back (<a href="/sites/{{ o.site }}">{{ o.site }}'s page</a>).{% else %}You don't have access to launch here. A site admin can add you on the site's page.{% endif %}
     {% elif o.cordoned %}This site is closed for maintenance; sessions can start here again when it ends.
-    {% elif not o.templates %}This site offers no apps right now.{% if user.operator or o.site in user.admin_sites %} Check the pool's templates (Operator console → Templates) and <a href="/sites/{{ o.site }}">this site's choices</a>.{% endif %}
+    {% elif not o.templates %}This site offers no apps right now.{% if user.operator or o.site in user.admin_sites %} Check <a href="/sites/{{ o.site }}?tab=apps">what this site hosts</a> (its chart's templates, and any added in the console).{% endif %}
     {% elif not o.connected %}This site's agent isn't connected to the hub.
     {% else %}This site isn't taking sessions ({{ o.health }}): every one of its safety checks must pass first.{% if o.problems %} Failing: {% for p in o.problems %}<code>{{ p.id }}</code> ({{ p.reason }}){% if not loop.last %}, {% endif %}{% endfor %}.{% endif %}{% if user.operator or o.site in user.admin_sites %} The agent's log at the site says what to fix (install/docs/preflight.md); see also <a href="/sites/{{ o.site }}">the site's page</a>.{% endif %}{% endif %}
   </p>

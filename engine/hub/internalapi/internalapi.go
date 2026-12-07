@@ -70,7 +70,7 @@ type API struct {
 	Callers []string
 	Store   *store.Store
 	Access  *access.Service
-	// Templates is the catalog (ADR-0019): what each site can launch.
+	// Templates: what each site hosts and can launch (ADR-0034).
 	Templates *templates.Service
 	// Limits caps what people may use (ADR-0022); nil: no limits.
 	Limits *limits.Service
@@ -216,8 +216,9 @@ func (a *API) resolve(w http.ResponseWriter, r *http.Request) {
 type siteOffer struct {
 	workorders.SiteOffer
 	Connected bool `json:"connected"` // the site's tunnel is up
-	// Templates the site can launch now: the catalog's, minus what the site
-	// turned off, limited to what it can run, with the sizes each may use.
+	// Templates the site can launch now: its own and its console ones,
+	// minus what it turned off or can't run and what the pool banned, with
+	// the sizes each may use (ADR-0034).
 	Templates []templates.SiteTemplate `json:"templates"`
 	// Sizes: the site's sizes, in full (CPU, memory, GPUs), for the launch page.
 	Sizes []engineconfig.Flavor `json:"sizes"`
@@ -339,8 +340,8 @@ func (a *API) createOrder(w http.ResponseWriter, r *http.Request) {
 		Owner   string          `json:"owner"`
 		Payload json.RawMessage `json:"payload"`
 		Stops   string          `json:"stops"`
-		// session.v1: a catalog template and one of its sizes at the site
-		// (ADR-0019). The hub resolves the template and writes the payload.
+		// session.v1: one of the site's templates and one of its sizes
+		// (ADR-0034). The hub resolves the template and writes the payload.
 		Template string `json:"template"`
 		Flavor   string `json:"flavor"`
 	}
@@ -464,8 +465,17 @@ func (a *API) sessionPayload(ctx context.Context, site, name, flavor, owner stri
 		if !slices.Contains(t.Sizes, flavor) {
 			return nil, nil, http.StatusBadRequest, "that size isn't available for this template at this site", nil
 		}
+		// The site runs its own definition of its chart templates; a console
+		// template travels in full, for the agent to check (ADR-0034).
+		tpl := map[string]any{"name": t.Name, "kind": t.Kind, "image": t.Image, "title": t.Title}
+		if t.Kind == "web" {
+			tpl["port"] = t.Port
+			if t.StripPrefix != nil {
+				tpl["stripPrefix"] = *t.StripPrefix
+			}
+		}
 		payload := map[string]any{
-			"template": map[string]string{"name": t.Name, "kind": t.Kind, "image": t.Image, "title": t.Title},
+			"template": tpl,
 			"flavor":   flavor,
 			"owner":    map[string]string{"email": email},
 		}
@@ -627,7 +637,7 @@ func (a *API) usage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// favorite is one starred launch: a catalog template at a site, at a size.
+// favorite is one starred launch: a site's template, at a size.
 type favorite struct {
 	Site     string `json:"site"`
 	Template string `json:"template"`

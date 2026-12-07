@@ -6,7 +6,7 @@ A release is a git tag on `main`. Pushing `vX.Y.Z` runs
 and may push packages; it:
 
 1. refuses a tag whose commit isn't on `main`;
-2. builds `public-pool-hub`, `-agent` and `-services` for linux/amd64 and
+2. builds `public-pool-hub`, `-agent`, `-services` and `-desktop` for linux/amd64 and
    linux/arm64, each with an **SBOM and SLSA provenance attestation**, and
    pushes them to GitHub Container Registry (`ghcr.io/<owner>`), tagged `X.Y.Z` and `sha-<12 hex>`;
 3. **signs** each image by digest with cosign, keyless: the signature is tied
@@ -90,7 +90,8 @@ are no registry secrets. Repository settings:
   reviewers** and restrict it to tags `v*`, so only an approved release run
   pushes a release.
 - **Packages**: after the first push, make `public-pool`,
-  `public-pool-hub`, `public-pool-agent` and `public-pool-services` public
+  `public-pool-hub`, `public-pool-agent`, `public-pool-services` and
+  `public-pool-desktop` public
   (Package settings → Change visibility) so clusters pull them without a
   Secret, and link them to this repository.
 - **Tags**: Settings → Rules → a tag ruleset for `v*` that only maintainers

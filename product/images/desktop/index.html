@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Desktop</title>
+<!-- The session is served under /s/<route>/ and the hub strips that prefix,
+     so noVNC must open its WebSocket under the page's own path. -->
+<script>
+  var base = location.pathname.replace(/[^/]*$/, "").replace(/^\//, "");
+  location.replace("vnc.html?autoconnect=1&reconnect=1&resize=remote&path=" +
+    encodeURIComponent(base + "websockify"));
+</script>
+</head>
+<body><a href="vnc.html?autoconnect=1&amp;resize=remote">Open the desktop</a></body>
+</html>

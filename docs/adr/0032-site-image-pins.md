@@ -1,6 +1,6 @@
 # ADR-0032: Sites can pin the image versions they run
 
-- **Status:** Accepted (2026-12-01)
+- **Status:** Accepted (2026-12-01). Since [ADR-0034](0034-sites-own-templates.md) pins apply to the site's own templates too and may name any registry.
 - **Date:** 2026-12-01
 - **Deciders:** project lead
 - **Related:** ADR-0019 (template catalog), ADR-0026 (allowed registries),

@@ -137,8 +137,8 @@ class HubClient:
         template: str = "",
         flavor: str = "",
     ) -> dict:
-        # session.v1: the hub resolves the catalog template into the payload
-        # and refuses one that isn't launchable at the site (ADR-0019). The
+        # session.v1: the hub resolves the site's template into the payload
+        # and refuses one that isn't launchable at the site (ADR-0034). The
         # order is for the person signed in with cookie, never anyone else.
         body = {
             "site": site,

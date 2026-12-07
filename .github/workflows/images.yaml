@@ -1,9 +1,9 @@
-# Images: on every push to main, build the hub, agent, and services images and push them
+# Images: on every push to main, build the hub, agent, services and desktop images and push them
 # to GitHub Container Registry, tagged sha-<12 hex> (never `latest`; the chart refuses it).
 # Releases (v* tags) build their own images: release.yaml.
 #
 # Pushes with the workflow's own GITHUB_TOKEN (packages: write); no secrets to configure.
-# Images: ghcr.io/<owner>/public-pool-{hub,agent,services}, linux/amd64 + linux/arm64.
+# Images: ghcr.io/<owner>/public-pool-{hub,agent,services,desktop}, linux/amd64 + linux/arm64.
 # Every action is pinned by commit SHA; images are signed with cosign, keyless
 # (ADR-0027 §6).
 name: images

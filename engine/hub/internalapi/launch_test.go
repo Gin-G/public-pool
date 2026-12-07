@@ -33,9 +33,6 @@ func TestLaunchCarriesTimeouts(t *testing.T) {
 	ctx := context.Background()
 	orders := &workorders.Service{Store: st, Signer: keys.NewMemory()}
 	catalog := &templates.Service{Store: st}
-	if err := catalog.SyncOfficial(ctx, templates.Official); err != nil {
-		t.Fatal(err)
-	}
 	quotas := &limits.Service{Store: st, TimeoutDefaults: limits.TimeoutDefaults{Idle: 2 * time.Hour, MaxLifetime: 7 * 24 * time.Hour}}
 	a := &API{Auth: fakeAuth{}, Callers: []string{"system:serviceaccount:rp:services"}, Store: st, Orders: orders,
 		Access: &access.Service{Store: st, Sessions: orders}, Templates: catalog, Limits: quotas}
@@ -67,8 +64,9 @@ func TestLaunchCarriesTimeouts(t *testing.T) {
 	if _, err := en.Approve(ctx, "op", q.ID, ""); err != nil {
 		t.Fatal(err)
 	}
-	offer, _ := json.Marshal(map[string]any{"phase": "Ready", "kinds": []string{"terminal"},
-		"allowedRegistries": []string{"docker.io/tsl0922/ttyd"}, "requireDigest": true,
+	offer, _ := json.Marshal(map[string]any{"phase": "Ready", "kinds": []string{"terminal", "web"},
+		"templates": []map[string]any{{"name": "terminal", "kind": "terminal", "title": "Terminal", "image": "docker.io/tsl0922/ttyd:1.7.8"}},
+		"console":   map[string]any{"enabled": true}, "allowedRegistries": []string{"*"},
 		"flavors":     []map[string]string{{"name": "small", "cpu": "1", "memory": "1Gi"}},
 		"timeoutCaps": map[string]int64{"maxLifetimeSeconds": 3600}})
 	if err := orders.PublishOffer(ctx, "site-a", offer); err != nil {
@@ -113,5 +111,39 @@ func TestLaunchCarriesTimeouts(t *testing.T) {
 	}
 	if err := json.Unmarshal(o.Payload, &p); err != nil || p.Timeouts.IdleSeconds != 1800 || p.Timeouts.MaxLifetimeSeconds != 3600 {
 		t.Fatalf("payload timeouts: %s %v", o.Payload, err)
+	}
+
+	// ADR-0034: a console template travels in full, a web one with its
+	// port and path handling, for the agent to check.
+	caps := templates.ParseCaps(offer)
+	keep := false
+	if err := catalog.SaveConsole(ctx, "adm", "site-a", templates.Template{Name: "app", Kind: "web", Title: "App",
+		Image: "ghcr.io/lab/app:1", Port: 3000, StripPrefix: &keep}, caps, true); err != nil {
+		t.Fatal(err)
+	}
+	body, _ = json.Marshal(map[string]string{"site": "site-a", "type": workorders.TypeSession, "cookie": "adm-cookie", "template": "app"})
+	req, _ = http.NewRequest("POST", srv.URL+"/internal/v1/work-orders", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer sa")
+	resp2, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp2.Body.Close()
+	b, _ = io.ReadAll(resp2.Body)
+	if resp2.StatusCode != http.StatusCreated {
+		t.Fatalf("launch app: %d %s", resp2.StatusCode, b)
+	}
+	_ = json.Unmarshal(b, &created)
+	o, _ = orders.Get(ctx, created.ID)
+	var web struct {
+		Template struct {
+			Name, Kind, Image string
+			Port              int32
+			StripPrefix       *bool
+		} `json:"template"`
+	}
+	if err := json.Unmarshal(o.Payload, &web); err != nil || web.Template.Kind != "web" || web.Template.Port != 3000 ||
+		web.Template.StripPrefix == nil || *web.Template.StripPrefix || web.Template.Image != "ghcr.io/lab/app:1" {
+		t.Fatalf("web payload: %s %v", o.Payload, err)
 	}
 }

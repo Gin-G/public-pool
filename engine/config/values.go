@@ -131,21 +131,9 @@ type Engine struct {
 	Site Site `json:"site"`
 }
 
-// HubTemplate is one seeded catalog template (ADR-0019).
-type HubTemplate struct {
-	Name        string `json:"name"`
-	Kind        string `json:"kind"`
-	Image       string `json:"image"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-}
-
 type Hub struct {
 	PublicURL          string   `json:"publicURL"`
 	BootstrapOperators []string `json:"bootstrapOperators"`
-	// Templates seed the template catalog the first time the hub starts
-	// (ADR-0019); after that the catalog is managed in the console.
-	Templates []HubTemplate `json:"templates"`
 	// SignIn is who may sign in to the console: "invited" or "open".
 	SignIn string `json:"signIn"`
 	// FreshLogin: how recent a sign-in must be for operator actions and for
@@ -363,7 +351,7 @@ func Defaults() Values {
 				{Name: "small", CPU: "2", Memory: "4Gi", EphemeralStorage: "10Gi", GPU: GPU{ResourceName: "nvidia.com/gpu"}},
 			}, ReportNodes: true, Limits: SizeLimits{MaxCPU: "8", MaxMemory: "32Gi", MaxEphemeralStorage: "50Gi", GPUResources: []string{}, NodeSelectorKeys: []string{}}},
 				Policy: SitePolicy{AllowUsers: []string{}, DenyUsers: []string{}, RequiredClaims: []string{}, RequiredClaimValues: map[string][]string{}}},
-			Hub: Hub{BootstrapOperators: []string{}, Templates: []HubTemplate{}, SignIn: "invited", FreshLogin: "15m", DisplayName: "Public Pool",
+			Hub: Hub{BootstrapOperators: []string{}, SignIn: "invited", FreshLogin: "15m", DisplayName: "Public Pool",
 				Email: HubEmail{SMTP: HubSMTP{Port: 587, TLS: "starttls"}}, Enrollment: HubEnrollment{InvitationTTL: "72h"},
 				SessionTimeouts: HubSessionTimeouts{Idle: "2h", MaxLifetime: "7d"}},
 		},

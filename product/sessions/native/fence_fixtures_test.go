@@ -34,6 +34,8 @@ func TestFenceFixtures(t *testing.T) {
 	b.Network.AllowedNetworks = []engineconfig.AllowedNetwork{{Name: "login", CIDR: "128.117.0.0/24", Ports: []engineconfig.NetworkPort{{Port: 22}}}}
 	b.Network.HubAllowedWithin = []string{"140.172.0.0/16"}
 	b.Sessions.MaxLifetime = "3d"
+	b.Sessions.AllowedRegistries = []string{"quay.io/jupyter", "docker.io/codercom/code-server", "docker.io/tsl0922/ttyd"}
+	b.Sessions.RequireDigest = true
 	b.Sessions.ImagePins, b.Sessions.PinnedOnly = []string{"quay.io/jupyter/minimal-notebook:lab-4.6.5@sha256:5555555555555555555555555555555555555555555555555555555555555555"}, true
 	b.Capacity.Limits = engineconfig.SizeLimits{MaxCPU: "8", MaxMemory: "32Gi", MaxEphemeralStorage: "50Gi", MaxGPUs: 1,
 		GPUResources: []string{"nvidia.com/gpu"}, NodeSelectorKeys: []string{"nvidia.com/gpu.product"}}

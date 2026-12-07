@@ -32,6 +32,10 @@ func TestRegistryAllowed(t *testing.T) {
 	if RegistryAllowed("quay.io/jupyter/minimal-notebook:lab-4.6.6", nil) || RegistryAllowed("x/y:1", []string{}) {
 		t.Error("an empty allowlist allowed an image")
 	}
+	// "*" allows any registry (ADR-0034).
+	if !RegistryAllowed("evil.example/x:1", []string{"quay.io", " * "}) || !AnyRegistry([]string{"*"}) || AnyRegistry([]string{"quay.io"}) {
+		t.Error(`"*" should allow any registry`)
+	}
 }
 
 func TestPinned(t *testing.T) {

@@ -1,6 +1,6 @@
 # ADR-0019: A hub template catalog, chosen per site
 
-- **Status:** Accepted (2026-11-19). Choices by the project lead:
+- **Status:** Superseded by [ADR-0034](0034-sites-own-templates.md) (2026-12-07): sites own their templates; the hub keeps only bans. Accepted 2026-11-19. Choices by the project lead:
   - a template is a known kind plus a pinned image;
   - sizes stay site-owned, chosen per template;
   - a site's own config keeps a registry allowlist as its last word.

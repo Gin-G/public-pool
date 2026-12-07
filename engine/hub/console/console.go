@@ -83,7 +83,7 @@ type Config struct {
 	Mail mail.Sender
 	// Access is people, roles and site access (ADR-0017); default: a Service on the console's store.
 	Access *access.Service
-	// Templates is the template catalog (ADR-0019); default: a Service on the console's store.
+	// Templates: what sites host, and bans (ADR-0034); default: a Service on the console's store.
 	Templates *templates.Service
 	// Limits caps what people may use (ADR-0022); default: a Service on the console's store.
 	Limits *limits.Service
@@ -166,9 +166,10 @@ func New(cfg Config, svc *enrollment.Service, st *store.Store, log *slog.Logger)
 	styleURL := "/static/style.css?v=" + hex.EncodeToString(sum[:])[:12]
 	c.styleURL = styleURL
 	funcs := template.FuncMap{"ago": ago, "until": until, "ts": ts, "join": strings.Join,
-		"styleURL": func() string { return styleURL },
-		"hubName":  func() string { return c.cfg.DisplayName },
-		"has":      func(list []string, s string) bool { return slices.Contains(list, s) },
+		"styleURL":  func() string { return styleURL },
+		"hubName":   func() string { return c.cfg.DisplayName },
+		"has":       func(list []string, s string) bool { return slices.Contains(list, s) },
+		"hasPrefix": strings.HasPrefix,
 		// Session timeouts (ADR-0033): a duration; one that may be unset.
 		"timeout":    limits.Format,
 		"timeoutPtr": limits.FormatPtr,
@@ -258,7 +259,7 @@ func (c *Console) Register(mux *http.ServeMux) {
 
 	// People and site access (ADR-0017).
 	c.registerPeople(mux)
-	// The template catalog and each site's selection (ADR-0019).
+	// What sites host, and the pool's bans (ADR-0034).
 	c.registerTemplates(mux)
 	// Limits on what people may use (ADR-0022).
 	mux.HandleFunc("POST /limits", c.fresh(c.operatorForm, c.setLimits(limits.ScopePool)))

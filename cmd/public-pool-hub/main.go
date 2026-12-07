@@ -246,21 +246,8 @@ func serve(args []string) error {
 	} else if n > 0 {
 		log.Info("bootstrap operators added", "count", n)
 	}
+	// What sites host (ADR-0034): their own templates, and the pool's bans.
 	catalog := &templates.Service{Store: st}
-	// This release's official templates first, then the chart's extra
-	// templates (once).
-	if err := catalog.SyncOfficial(ctx, templates.Official); err != nil {
-		return err
-	}
-	var seed []templates.Template
-	for _, t := range v.Engine.Hub.Templates {
-		seed = append(seed, templates.Template{Name: t.Name, Kind: t.Kind, Image: t.Image, Title: t.Title, Description: t.Description})
-	}
-	if n, err := catalog.Seed(ctx, seed); err != nil {
-		return err
-	} else if n > 0 {
-		log.Info("template catalog seeded", "count", n)
-	}
 	if n, err := st.OperatorCount(ctx); err != nil {
 		return err
 	} else if n == 0 {

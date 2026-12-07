@@ -7,7 +7,7 @@
 > once that ADR is accepted.
 
 public-pool does one job first: **give researchers one central place to launch
-a terminal or a UI (code-server, JupyterLab, a Linux desktop) right next to large
+a terminal or a UI (code-server, a Linux desktop, any web app a site hosts) right next to large
 datasets that would be painful to move.**
 
 ```text
@@ -129,7 +129,7 @@ The agent is the only component with a hub credential. It:
 
 1. **Joins**: generates its own keypair, asks the hub for a short join code and logs it, waits for the invited site admin to sign in and confirm that code at the hub's `/join` page and for explicit operator approval, then stores the returned site credential. There is no auto-enrollment in any mode. *(ADR-0002, ADR-0014)*
 2. **Runs preflight** at start and periodically (`docs/preflight.md`). While any blocking or gating check fails, the site runs **no** sessions (ADR-0026).
-3. **Publishes** its offer to the hub (sizes, kinds, allowed registries, health and failing checks). **(design)** A dataset catalog, and a `SiteOffer` object in the cluster.
+3. **Publishes** its offer to the hub (its own templates, sizes, kinds, what its admins may add in the console, health and failing checks; ADR-0034). **(design)** A dataset catalog, and a `SiteOffer` object in the cluster.
 4. **Pulls work orders** over its outbound connection, verifies the hub signature and the owner's ID token, checks local policy (the second key of the two-key model: user lists, kinds, images, sizes, networks, identity map), and creates the session's namespace, NetworkPolicy, pod and Service directly. **(design)** Materializing orders as `WorkOrder` objects.
 5. **(design)** Reconciles the product CRDs (`Session`, `UserEnvironment`, `DatasetMount`); today the agent renders session pods itself.
 6. **Reports** status back to the hub.

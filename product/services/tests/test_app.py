@@ -87,7 +87,7 @@ class FakeHub:
                     "gpus": 2,
                     "limits": {"maxSessions": 4},
                 },
-                # What the hub says is launchable here (ADR-0019).
+                # What the hub says is launchable here (ADR-0034).
                 "templates": [
                     {
                         "name": "jupyterlab",
@@ -649,7 +649,8 @@ def test_icon_urls_stay_on_the_hub():
     from public_pool.app import icon_url
 
     assert (
-        icon_url("/template-icons/rstudio?v=ab12") == "/template-icons/rstudio?v=ab12"
+        icon_url("/template-icons/site-a/steam?v=ab12")
+        == "/template-icons/site-a/steam?v=ab12"
     )
     assert icon_url("/static/icons/vscode.png") == "/static/icons/vscode.png"
     for bad in (

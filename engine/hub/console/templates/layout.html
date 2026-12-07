@@ -63,7 +63,7 @@
   <span class="label">{{.Label}}</span>
   <span class="value">{{.Used}}<br><span class="hint">{{if .Max}}of {{.Max}}{{else}}no cap{{end}}</span></span>
 </div>{{end}}
-{{/* template-icon: a template's icon (uploaded or official), else a blank tile. */}}
+{{/* template-icon: a template's icon (uploaded, else its kind's), else a blank tile. */}}
 {{define "other-versions"}}{{with .}}<span class="version-differs">Another version at {{range $i, $v := .}}{{if $i}}, {{end}}{{$v.Site}} (<code class="fp">{{$v.Image}}</code>){{end}}: those sites pin their own (ADR-0032).</span>{{end}}{{end}}
 {{define "template-icon"}}{{if .Icon}}<img class="template-icon" src="{{.Icon}}" alt="" width="40" height="40">{{else}}<span class="template-icon blank" aria-hidden="true"></span>{{end}}{{end}}
 {{/* maintenance-notices: the maintenance windows a signed-in person should

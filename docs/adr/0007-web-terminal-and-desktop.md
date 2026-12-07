@@ -1,6 +1,6 @@
 # ADR-0007: Web terminal and desktop technology
 
-- **Status:** Proposed
+- **Status:** Proposed. The desktop is decided by [ADR-0034](0034-sites-own-templates.md): TigerVNC + noVNC (option F).
 - **Date:** 2026-11-16
 - **Related:** docs/sessions.md, ADR-0003, ADR-0004 (name consistency), threat model T-4, T-5
 

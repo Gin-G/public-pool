@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -20,80 +19,42 @@ import (
 	"github.com/Gin-G/public-pool-src/engine/hub/templates"
 )
 
-// The template catalog (ADR-0019):
+// What sites host (ADR-0034):
 //
-//   - Operators: the Templates tab of the operator console (add, edit,
-//     enable or disable, delete).
-//   - Operators and a site's admins: the Templates section of the site's page
-//     (turn catalog templates off at the site, choose sizes per template).
+//   - A site's admins (and operators acting for it): the Apps tab of the
+//     site's page. Turn any of the site's templates off and pick its sizes,
+//     upload icons, and add, edit or delete console templates within what
+//     the site's chart allows.
+//   - Operators: the Templates tab of the operator console lists every
+//     site's templates and the ban list; a ban hides a site's template, or
+//     an image repository, from the pool.
 func (c *Console) registerTemplates(mux *http.ServeMux) {
-	mux.HandleFunc("POST /templates", c.fresh(c.operatorUpload, c.saveTemplate(true)))
-	mux.HandleFunc("POST /templates/{name}", c.fresh(c.operatorUpload, c.saveTemplate(false)))
-	mux.HandleFunc("POST /templates/{name}/delete", c.fresh(c.operatorForm, c.deleteTemplate))
-	mux.HandleFunc("POST /templates/{name}/enabled", c.fresh(c.operatorForm, c.enableTemplate))
-	mux.HandleFunc("POST /templates/{name}/icon/delete", c.fresh(c.operatorForm, c.deleteIcon))
-	mux.HandleFunc("GET /template-icons/{name}", c.signedIn(c.templateIcon))
+	mux.HandleFunc("POST /template-bans", c.fresh(c.operatorForm, c.addBan))
+	mux.HandleFunc("POST /template-bans/{id}/lift", c.fresh(c.operatorForm, c.liftBan))
+	mux.HandleFunc("GET /template-icons/{site}/{name}", c.signedIn(c.templateIcon))
+	mux.HandleFunc("POST /sites/{name}/templates", c.fresh(c.upload, c.saveConsoleTemplate(true)))
 	mux.HandleFunc("POST /sites/{name}/templates/{template}", c.fresh(c.form, c.siteTemplate))
+	mux.HandleFunc("POST /sites/{name}/templates/{template}/edit", c.fresh(c.upload, c.saveConsoleTemplate(false)))
+	mux.HandleFunc("POST /sites/{name}/templates/{template}/delete", c.fresh(c.form, c.deleteConsoleTemplate))
+	mux.HandleFunc("POST /sites/{name}/templates/{template}/icon/delete", c.fresh(c.form, c.deleteIcon))
 	mux.HandleFunc("POST /sites/{name}/sizes", c.fresh(c.form, c.saveSize))
 	mux.HandleFunc("POST /sites/{name}/sizes/{size}/delete", c.fresh(c.form, c.deleteSize))
 	mux.HandleFunc("POST /sites/{name}/networks", c.fresh(c.form, c.saveNetwork))
 	mux.HandleFunc("POST /sites/{name}/networks/{network}/delete", c.fresh(c.form, c.deleteNetwork))
-	// ADR-0028 §1: a site's admins suggest catalog changes; operators decide.
-	mux.HandleFunc("POST /sites/{name}/template-suggestions", c.fresh(c.form, c.suggestTemplate))
-	mux.HandleFunc("POST /template-suggestions/{id}/merge", c.fresh(c.operatorForm, c.decideSuggestion(true)))
-	mux.HandleFunc("POST /template-suggestions/{id}/decline", c.fresh(c.operatorForm, c.decideSuggestion(false)))
-}
-
-// suggestTemplate records a site admin's suggested change to the catalog: a
-// new template, or a change to one of the pool's own. Nothing changes until
-// an operator merges it.
-func (c *Console) suggestTemplate(w http.ResponseWriter, r *http.Request, s *Session) {
-	site := r.PathValue("name")
-	to := "/sites/" + url.PathEscape(site) + "?tab=apps"
-	if !s.Roles.MayManageSite(site) {
-		c.messageLink(w, http.StatusNotFound, "No such site", "Either there's no site by that name, or you aren't one of its admins.", "/my", "My sites")
-		return
-	}
-	name := r.FormValue("template")
-	if name == "" {
-		name = r.FormValue("name")
-	}
-	t := templates.Template{Name: name, Kind: r.FormValue("kind"), Image: r.FormValue("image"),
-		Title: r.FormValue("title"), Description: r.FormValue("description")}
-	_, err := c.cfg.Templates.Suggest(r.Context(), s.Sub, site, t, r.FormValue("note"))
-	if c.templateError(w, r, "suggestTemplate", err, to) {
-		return
-	}
-	http.Redirect(w, r, to+"&flash="+url.QueryEscape("Suggestion sent. A pool operator will merge or decline it; nothing changes until then."), http.StatusSeeOther)
-}
-
-func (c *Console) decideSuggestion(merge bool) handler {
-	return func(w http.ResponseWriter, r *http.Request, s *Session) {
-		err := c.cfg.Templates.Decide(r.Context(), s.Sub, r.PathValue("id"), merge, r.FormValue("note"))
-		if c.templateError(w, r, "decideSuggestion", err, templatesTab) {
-			return
-		}
-		msg := "Suggestion declined."
-		if merge {
-			msg = "Merged into the catalog. A new template starts off: turn it on when it's ready."
-		}
-		http.Redirect(w, r, templatesTab+"&flash="+url.QueryEscape(msg), http.StatusSeeOther)
-	}
 }
 
 const templatesTab = "/?tab=templates"
 
 // templatesData is the operator console's Templates tab.
 type templatesData struct {
-	Templates []templates.Template
-	Kinds     []string // kinds sites can run, plus kinds already in the catalog
-	// UsedAt: which sites can launch each template now.
-	UsedAt map[string][]string
-	// OtherVersions: per template, the sites that run their own pinned
-	// version instead of its image (ADR-0032).
-	OtherVersions map[string][]siteVersion
-	// Suggestions: site admins' suggested changes waiting for a decision.
-	Suggestions []templates.Suggestion
+	// Sites: every active site's templates, by site.
+	Sites []siteTemplates
+	Bans  templates.Bans
+}
+
+type siteTemplates struct {
+	Site      string
+	Templates []templates.SiteTemplate
 }
 
 // siteCaps reads what one site's latest offer says it can run.
@@ -103,25 +64,8 @@ func (c *Console) siteCaps(ctx context.Context, site string) (templates.Caps, er
 	return templates.ParseCaps(raw), err
 }
 
-// HasCustom: the pool has templates of its own (not official ones).
-func (d templatesData) HasCustom() bool {
-	for _, t := range d.Templates {
-		if !t.Official {
-			return true
-		}
-	}
-	return false
-}
-
-// siteVersion is the image version one site runs for a template.
-type siteVersion struct{ Site, Image string }
-
 func (c *Console) loadTemplates(ctx context.Context) (templatesData, error) {
-	d := templatesData{UsedAt: map[string][]string{}, OtherVersions: map[string][]siteVersion{}}
-	var err error
-	if d.Templates, err = c.cfg.Templates.List(ctx); err != nil {
-		return d, err
-	}
+	var d templatesData
 	rows, err := c.store.Pool.Query(ctx, "SELECT name, coalesce(offer::text, '')::bytea FROM engine.sites WHERE state = 'active' ORDER BY name")
 	if err != nil {
 		return d, err
@@ -142,34 +86,18 @@ func (c *Console) loadTemplates(ctx context.Context) (templatesData, error) {
 	if err := rows.Err(); err != nil {
 		return d, err
 	}
-	kinds := map[string]bool{}
-	for _, t := range d.Templates {
-		kinds[t.Kind] = true
-	}
 	for _, site := range names {
-		for _, k := range caps[site].Kinds {
-			kinds[k] = true
-		}
-		ts, err := c.cfg.Templates.Launchable(ctx, site, caps[site])
+		ts, err := c.cfg.Templates.ForSite(ctx, site, caps[site])
 		if err != nil {
 			return d, err
 		}
-		for _, t := range ts {
-			d.UsedAt[t.Name] = append(d.UsedAt[t.Name], site)
-			if t.SiteImage != "" {
-				d.OtherVersions[t.Name] = append(d.OtherVersions[t.Name], siteVersion{site, t.SiteImage})
-			}
-		}
+		d.Sites = append(d.Sites, siteTemplates{Site: site, Templates: ts})
 	}
-	for k := range kinds {
-		d.Kinds = append(d.Kinds, k)
-	}
-	sort.Strings(d.Kinds)
-	d.Suggestions, err = c.cfg.Templates.PendingSuggestions(ctx)
+	d.Bans, err = c.cfg.Templates.Bans(ctx)
 	return d, err
 }
 
-// templateError handles a refusal from the catalog. True if it answered.
+// templateError handles a refusal from the templates service. True if it answered.
 func (c *Console) templateError(w http.ResponseWriter, r *http.Request, where string, err error, to string) bool {
 	var ve templates.ValidationError
 	switch {
@@ -185,55 +113,81 @@ func (c *Console) templateError(w http.ResponseWriter, r *http.Request, where st
 	return true
 }
 
-func (c *Console) saveTemplate(create bool) handler {
-	return func(w http.ResponseWriter, r *http.Request, s *Session) {
-		t := templates.Template{
-			Name: r.FormValue("name"), Kind: r.FormValue("kind"), Image: r.FormValue("image"),
-			Title: r.FormValue("title"), Description: r.FormValue("description"),
-			Enabled: r.FormValue("enabled") == "1",
-		}
-		if !create {
-			t.Name = r.PathValue("name")
-		}
-		err := c.cfg.Templates.Save(r.Context(), s.Sub, t, create)
-		if c.templateError(w, r, "saveTemplate", err, templatesTab) {
-			return
-		}
-		// An icon may come with the form (optional; only replaced when given).
-		icon, err := uploadedIcon(r)
-		if err == nil && len(icon) > 0 {
-			err = c.cfg.Templates.SetIcon(r.Context(), s.Sub, t.Name, icon)
-		}
-		if c.templateError(w, r, "saveTemplate", err, templatesTab) {
-			return
-		}
-		msg := "Saved " + t.Title + "."
-		if create {
-			msg = "Added " + t.Title + ". Sites that run " + t.Kind + " offer it now, unless their admins turn it off."
-		}
-		http.Redirect(w, r, withFlash(templatesTab, msg), http.StatusSeeOther)
-	}
-}
-
-func (c *Console) deleteTemplate(w http.ResponseWriter, r *http.Request, s *Session) {
-	err := c.cfg.Templates.Delete(r.Context(), s.Sub, r.PathValue("name"))
-	if c.templateError(w, r, "deleteTemplate", err, templatesTab) {
-		return
-	}
-	http.Redirect(w, r, withFlash(templatesTab, "Deleted. Sessions already running from it keep running."), http.StatusSeeOther)
-}
-
-// siteTemplate turns one catalog template on or off at a site and picks its sizes.
-func (c *Console) siteTemplate(w http.ResponseWriter, r *http.Request, s *Session) {
-	site := r.PathValue("name")
-	to := back(r, "/sites/"+url.PathEscape(site))
+// siteFor checks the person may manage the site in the path and reads its
+// caps; it answers and returns false if not.
+func (c *Console) siteFor(w http.ResponseWriter, r *http.Request, s *Session, where string) (site, to string, caps templates.Caps, ok bool) {
+	site = r.PathValue("name")
+	to = back(r, "/sites/"+url.PathEscape(site)+"?tab=apps")
 	if !s.Roles.MayManageSite(site) {
 		c.messageLink(w, http.StatusNotFound, "No such site", "Either there's no site by that name, or you aren't one of its admins.", "/my", "My sites")
-		return
+		return "", "", caps, false
 	}
 	caps, err := c.siteCaps(r.Context(), site)
 	if err != nil {
-		c.internal(w, "siteTemplate", err)
+		c.internal(w, where, err)
+		return "", "", caps, false
+	}
+	return site, to, caps, true
+}
+
+// saveConsoleTemplate adds (create) or edits one of a site's console
+// templates; an icon may come with the form. For one of the site's chart
+// templates, the edit form only sets its icon.
+func (c *Console) saveConsoleTemplate(create bool) handler {
+	return func(w http.ResponseWriter, r *http.Request, s *Session) {
+		site, to, caps, ok := c.siteFor(w, r, s, "saveConsoleTemplate")
+		if !ok {
+			return
+		}
+		name := r.FormValue("template")
+		if !create {
+			name = r.PathValue("template")
+		}
+		chart := !create && slices.ContainsFunc(caps.Templates, func(t templates.Template) bool { return t.Name == name })
+		var t templates.Template
+		if !chart {
+			port, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("port")))
+			t = templates.Template{Name: name, Kind: r.FormValue("kind"), Image: r.FormValue("image"),
+				Title: r.FormValue("title"), Description: r.FormValue("description"), Port: int32(port)}
+			if t.Kind == "web" {
+				strip := r.FormValue("strip_prefix") != "0"
+				t.StripPrefix = &strip
+			}
+			if c.templateError(w, r, "saveConsoleTemplate", c.cfg.Templates.SaveConsole(r.Context(), s.Sub, site, t, caps, create), to) {
+				return
+			}
+		}
+		icon, err := uploadedIcon(r)
+		if err == nil && len(icon) > 0 {
+			err = c.cfg.Templates.SetIcon(r.Context(), s.Sub, site, name, caps, icon)
+		}
+		if c.templateError(w, r, "saveConsoleTemplate", err, to) {
+			return
+		}
+		msg := "Saved."
+		if create {
+			msg = "Added " + t.Title + ". People who may launch at " + site + " see it now."
+		}
+		http.Redirect(w, r, withFlash(to, msg), http.StatusSeeOther)
+	}
+}
+
+func (c *Console) deleteConsoleTemplate(w http.ResponseWriter, r *http.Request, s *Session) {
+	site, to, _, ok := c.siteFor(w, r, s, "deleteConsoleTemplate")
+	if !ok {
+		return
+	}
+	err := c.cfg.Templates.DeleteConsole(r.Context(), s.Sub, site, r.PathValue("template"))
+	if c.templateError(w, r, "deleteConsoleTemplate", err, to) {
+		return
+	}
+	http.Redirect(w, r, withFlash(to, "Deleted. Sessions already running from it keep running."), http.StatusSeeOther)
+}
+
+// siteTemplate turns one of a site's templates on or off there and picks its sizes.
+func (c *Console) siteTemplate(w http.ResponseWriter, r *http.Request, s *Session) {
+	site, to, caps, ok := c.siteFor(w, r, s, "siteTemplate")
+	if !ok {
 		return
 	}
 	var sizes []string
@@ -251,11 +205,45 @@ func (c *Console) siteTemplate(w http.ResponseWriter, r *http.Request, s *Sessio
 		http.Redirect(w, r, withError(to, "Pick at least one size, or turn the template off."), http.StatusSeeOther)
 		return
 	}
-	err = c.cfg.Templates.SetSite(r.Context(), s.Sub, site, r.PathValue("template"), enabled, sizes)
+	err := c.cfg.Templates.SetSite(r.Context(), s.Sub, site, r.PathValue("template"), caps, enabled, sizes)
 	if c.templateError(w, r, "siteTemplate", err, to) {
 		return
 	}
 	http.Redirect(w, r, withFlash(to, "Saved."), http.StatusSeeOther)
+}
+
+func (c *Console) deleteIcon(w http.ResponseWriter, r *http.Request, s *Session) {
+	site, to, caps, ok := c.siteFor(w, r, s, "deleteIcon")
+	if !ok {
+		return
+	}
+	err := c.cfg.Templates.SetIcon(r.Context(), s.Sub, site, r.PathValue("template"), caps, nil)
+	if c.templateError(w, r, "deleteIcon", err, to) {
+		return
+	}
+	http.Redirect(w, r, withFlash(to, "Icon removed."), http.StatusSeeOther)
+}
+
+// addBan hides a site's template, or an image repository, from the pool.
+func (c *Console) addBan(w http.ResponseWriter, r *http.Request, s *Session) {
+	to := safeReturn(r.FormValue("return"))
+	if to == "/" {
+		to = templatesTab
+	}
+	b := templates.Ban{Site: r.FormValue("site"), Template: r.FormValue("template"), Repository: r.FormValue("repository"), Reason: r.FormValue("reason")}
+	err := c.cfg.Templates.AddBan(r.Context(), s.Sub, b)
+	if c.templateError(w, r, "addBan", err, to) {
+		return
+	}
+	http.Redirect(w, r, withFlash(to, "Banned: it's hidden from the pool and can't be launched. Sessions already running keep running; stop them from the site's page if needed."), http.StatusSeeOther)
+}
+
+func (c *Console) liftBan(w http.ResponseWriter, r *http.Request, s *Session) {
+	err := c.cfg.Templates.LiftBan(r.Context(), s.Sub, r.PathValue("id"))
+	if c.templateError(w, r, "liftBan", err, templatesTab) {
+		return
+	}
+	http.Redirect(w, r, withFlash(templatesTab, "Ban lifted."), http.StatusSeeOther)
 }
 
 // --- sizes (ADR-0021) ------------------------------------------------------------
@@ -406,16 +394,12 @@ func (c *Console) setLimits(scope string) handler {
 	}
 }
 
-// operatorUpload is operatorForm for forms that may carry a file (an icon).
-func (c *Console) operatorUpload(h handler) http.HandlerFunc {
+// upload is form for forms that may carry a file (an icon).
+func (c *Console) upload(h handler) http.HandlerFunc {
 	return c.signedIn(func(w http.ResponseWriter, r *http.Request, s *Session) {
 		r.Body = http.MaxBytesReader(w, r.Body, templates.MaxIconBytes+64<<10)
 		if !c.csrfOK(r, s) {
 			c.message(w, http.StatusForbidden, "Request refused", "The form was stale, came from another site, or its file was too big. Reload the page and try again.", nil)
-			return
-		}
-		if !s.Operator {
-			c.message(w, http.StatusForbidden, "Pool operators only", "Only the pool's operators can do this. Nothing was changed.", nil)
 			return
 		}
 		h(w, r, s)
@@ -435,31 +419,10 @@ func uploadedIcon(r *http.Request) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, templates.MaxIconBytes+1))
 }
 
-func (c *Console) enableTemplate(w http.ResponseWriter, r *http.Request, s *Session) {
-	on := r.FormValue("enabled") == "1"
-	err := c.cfg.Templates.SetEnabled(r.Context(), s.Sub, r.PathValue("name"), on)
-	if c.templateError(w, r, "enableTemplate", err, templatesTab) {
-		return
-	}
-	msg := "Turned on: sites that run it offer it now, unless their admins turn it off."
-	if !on {
-		msg = "Turned off: no site offers it now. Sessions already running keep running."
-	}
-	http.Redirect(w, r, withFlash(templatesTab, msg), http.StatusSeeOther)
-}
-
-func (c *Console) deleteIcon(w http.ResponseWriter, r *http.Request, s *Session) {
-	err := c.cfg.Templates.SetIcon(r.Context(), s.Sub, r.PathValue("name"), nil)
-	if c.templateError(w, r, "deleteIcon", err, templatesTab) {
-		return
-	}
-	http.Redirect(w, r, withFlash(templatesTab, "Icon removed."), http.StatusSeeOther)
-}
-
 // templateIcon serves an uploaded icon to anyone signed in (the launch
 // pages show it). Only PNG or JPEG is ever stored (templates.CheckIcon).
 func (c *Console) templateIcon(w http.ResponseWriter, r *http.Request, _ *Session) {
-	data, ctype, err := c.cfg.Templates.Icon(r.Context(), r.PathValue("name"))
+	data, ctype, err := c.cfg.Templates.Icon(r.Context(), r.PathValue("site"), r.PathValue("name"))
 	if errors.Is(err, templates.ErrNotFound) {
 		http.NotFound(w, r)
 		return

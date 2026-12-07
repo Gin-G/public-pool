@@ -27,10 +27,10 @@ the refusals. Needs hub-setup.sh to have run. Standard library only.
       is refused, naming the limit
   E17 sizes (ADR-0021): a site admin adds a size in the console; the site's limits
       refuse one over them; a session runs with exactly the new size
-  E16 the template catalog (ADR-0019): the operator adds and turns off templates in
-      the console, the site's registry allowlist and admin narrow what's offered
-  E14 the operator launches JupyterLab, a web terminal, and code-server on the site,
-      opens each through the hub tunnel, and stops it (ADR-0016)
+  E16 site-owned templates (ADR-0034): the site's admins add a template in the
+      console and turn it off; the operator bans one and lifts the ban
+  E14 the operator launches a web terminal, code-server and a desktop on the site,
+      opens each through the hub tunnel, and stops it (ADR-0016, ADR-0034)
 
 E1-E11 run with engine.site.localJoin=false, so this hub+site cluster joins
 like any other site; E12 turns it back on (the chart default).
@@ -261,9 +261,11 @@ def reset():
     """Forget every person, invitation, request, site, session, and caught email (operators stay); restart the agent fresh."""
     mailpit("DELETE", "/api/v1/messages")
     psql(
-        "TRUNCATE engine.route_sessions, engine.session_tokens, engine.work_orders, engine.limits, engine.site_sizes, engine.site_templates, engine.access_requests, engine.pending_access,"
+        "TRUNCATE engine.route_sessions, engine.session_tokens, engine.work_orders, engine.limits, engine.site_sizes, engine.site_templates, engine.template_bans, engine.site_networks, engine.maintenance_windows, engine.access_requests, engine.pending_access,"
         " engine.site_denials, engine.site_users, engine.members, engine.site_contacts, engine.sites, engine.device_enrollments, engine.enrollments, engine.invitations,"
         " engine.hosting_requests, engine.people, engine.audit, engine.web_sessions, engine.proof_jtis"
+        # CASCADE: tables added later that reference these are reset too.
+        " CASCADE"
     )
     kubectl(
         "-n",
@@ -293,18 +295,19 @@ def flash(resp):
     return urllib.parse.unquote_plus(resp[1]) + resp[2]
 
 
-# The catalog's seeded templates (engine.hub.templates), by kind.
+# The site's own templates (the chart's publicPool.sessions.templates), by kind.
 TEMPLATE_OF = {
     "terminal": "terminal",
-    "jupyterlab": "jupyterlab",
     "codeServer": "code-server",
+    "desktop": "desktop",
 }
 
 SESSION_CHECKS = {
     # interface: (what the page must contain, a readable name)
     "terminal": ("ttyd", "web terminal"),
-    "jupyterlab": ("JupyterLab", "JupyterLab"),
     "codeServer": ("code-server", "code-server"),
+    # The desktop's index.html sends noVNC to its WebSocket under the session.
+    "desktop": ("vnc.html", "desktop"),
 }
 
 
@@ -344,8 +347,8 @@ def sessions_e2e():
     ):
         return
     check(
-        all(t in page for t in ("JupyterLab", "Web terminal", "code-server")),
-        "JupyterLab, web terminal, and code-server are offered",
+        all(t in page for t in ("Terminal", "VS Code", "Desktop")),
+        "the terminal, VS Code and the desktop are offered",
     )
     for iface, (needle, label) in SESSION_CHECKS.items():
         token = csrf(op.req("GET", f"{HUB}/app/sites/{SITE}")[2])
@@ -464,61 +467,50 @@ def sessions_e2e():
 
 
 def templates_e2e():
-    """E16: the operator manages the catalog in the console; a site admin tunes it for their site."""
-    psql("DELETE FROM engine.templates WHERE name IN ('second-shell', 'elsewhere')")
-    psql("UPDATE engine.templates SET enabled = true")
+    """E16: the site owns its templates; operators can only ban (ADR-0034)."""
+    psql(
+        f"DELETE FROM engine.site_templates WHERE site_name = '{SITE}' AND spec IS NOT NULL"
+    )
+    psql("DELETE FROM engine.template_bans")
     op = Browser()
     st, url, _ = op.login("operator@example.org")
     if not check(st == 200, "operator signs in", f"{st} {url}"):
         return
-    tab = op.req("GET", HUB + "/?tab=templates")[2]
+    site = op.req("GET", f"{HUB}/sites/{SITE}?tab=apps")[2]
     check(
-        all(t in tab for t in ("JupyterLab", "Terminal", "VS Code")),
-        "the Templates tab lists the official templates",
+        f"What {SITE} hosts" in site and "in the site's chart" in site,
+        "the site's page lists its chart's templates",
     )
 
-    def add(name, title, image):
-        page = op.req("GET", HUB + "/?tab=templates")[2]
+    def add(name, title, kind, image, port=""):
+        page = op.req("GET", f"{HUB}/sites/{SITE}?tab=apps")[2]
         return op.req(
             "POST",
-            HUB + "/templates",
+            f"{HUB}/sites/{SITE}/templates",
             {
                 "csrf": csrf(page),
-                "name": name,
+                "template": name,
                 "title": title,
-                "kind": "terminal",
+                "kind": kind,
                 "image": image,
-                "enabled": "1",
-                "return": "/?tab=templates",
+                "port": port,
+                "return": f"/sites/{SITE}?tab=apps",
             },
         )
 
-    r = add("bad", "Bad", "docker.io/tsl0922/ttyd:latest")
+    r = add("app", "App", "web", "docker.io/tsl0922/ttyd:1.7.8", "80")
+    check("1024-65535" in flash(r), "a web template on port 80 is refused")
+    r = add("second-shell", "Second shell", "terminal", "docker.io/tsl0922/ttyd:1.7.8")
     check(
-        "latest" in flash(r)
-        and "bad" not in psql("SELECT string_agg(name, ',') FROM engine.templates"),
-        "an unpinned image is refused",
+        "Added Second shell" in flash(r),
+        "the site's admins add a template in the console",
+        flash(r)[:200],
     )
-    r = add("second-shell", "Second shell", "docker.io/tsl0922/ttyd:1.7.8")
-    check(
-        "Added Second shell" in flash(r), "the operator adds a template", flash(r)[:200]
-    )
-    r = add("elsewhere", "Elsewhere shell", "registry.example.org/ttyd:1")
-    check("Added" in flash(r), "and one from a registry this site doesn't allow")
-
     launch = op.req("GET", f"{HUB}/app/sites/{SITE}")[2]
-    check("Second shell" in launch, "the new template is offered at once")
-    check(
-        "Elsewhere shell" not in launch,
-        "the site's registry allowlist keeps the other out",
-    )
-    site = op.req("GET", f"{HUB}/sites/{SITE}?tab=apps")[2]
-    check(
-        "allow the image registry.example.org/ttyd:1" in site,
-        "the site page says why it can't run here",
-    )
+    check("Second shell" in launch, "it's offered at once")
 
     # The site admin turns it off at this site; the hub then refuses it too.
+    site = op.req("GET", f"{HUB}/sites/{SITE}?tab=apps")[2]
     r = op.req(
         "POST",
         f"{HUB}/sites/{SITE}/templates/second-shell",
@@ -539,24 +531,31 @@ def templates_e2e():
     )
     check("error=" in r[1] or "isn" in flash(r), "launching it anyway is refused")
 
-    # The operator turns a template off pool-wide.
+    # The operator bans one of the site's own templates, then lifts the ban.
     tab = op.req("GET", HUB + "/?tab=templates")[2]
     check(
-        "Official templates" in tab and "/static/icons/jupyter.svg" in tab,
-        "JupyterLab is an official template, with its icon",
+        "What sites host" in tab, "the operators' Templates tab lists sites' templates"
     )
     r = op.req(
         "POST",
-        HUB + "/templates/jupyterlab/enabled",
-        {"csrf": csrf(tab), "enabled": "0"},
+        HUB + "/template-bans",
+        {
+            "csrf": csrf(tab),
+            "site": SITE,
+            "template": "terminal",
+            "reason": "e2e",
+            "return": "/?tab=templates",
+        },
     )
-    check("Turned off" in flash(r), "the operator turns JupyterLab off pool-wide")
-    # (Past JupyterLab sessions are still listed; check the launch forms.)
+    check("Banned" in flash(r), "the operator bans the terminal here", flash(r)[:200])
     check(
-        'href="/app/apps/jupyterlab' not in op.req("GET", f"{HUB}/app/sites/{SITE}")[2],
-        "no site offers it now",
+        'href="/app/apps/terminal' not in op.req("GET", f"{HUB}/app/sites/{SITE}")[2],
+        "nobody is offered it",
     )
-    psql("UPDATE engine.templates SET enabled = true WHERE name = 'jupyterlab'")
+    psql("DELETE FROM engine.template_bans")
+    psql(
+        f"DELETE FROM engine.site_templates WHERE site_name = '{SITE}' AND spec IS NOT NULL"
+    )
 
 
 def sizes_e2e():
@@ -597,7 +596,7 @@ def sizes_e2e():
     check("Saved size tiny" in flash(r), "the site admin adds a size", flash(r)[:200])
     launch = "".join(
         op.req("GET", f"{HUB}/app/apps/{t}?site={SITE}")[2]
-        for t in ("terminal", "jupyterlab", "code-server")
+        for t in ("terminal", "desktop", "code-server")
     )
     if not check(f'value="{SITE}/tiny"' in launch, "the app pages offer it"):
         return
@@ -845,7 +844,8 @@ def people_e2e():
     )
 
     res = Browser()
-    st, _, body = res.login("researcher@example.org")
+    st, _, _ = res.login("researcher@example.org")
+    body = res.req("GET", HUB + "/my")[2]
     check(
         st == 200 and SITE in body and "Sites you can use" in body,
         "the researcher signs in and sees the site",
@@ -1380,7 +1380,7 @@ def main():
     section("E15 people and roles (ADR-0017)")
     people_e2e()
 
-    section("E16 the template catalog (ADR-0019)")
+    section("E16 sites own their templates; operators ban (ADR-0034)")
     templates_e2e()
 
     section("E17 sizes set in the console (ADR-0021)")

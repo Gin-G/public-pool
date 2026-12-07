@@ -106,7 +106,9 @@ var (
 	signedIn = desc("console_sessions",
 		"Unexpired console sign-ins.")
 	templatesDesc = desc("templates",
-		"Templates in the hub's catalog, by whether they're enabled.", "enabled")
+		"Templates active sites host (ADR-0034), by source: site (their chart) or console (added by their admins in the hub).", "source")
+	templateBans = desc("template_bans",
+		"Templates and image repositories the pool's operators banned.")
 )
 
 // Describe sends nothing: the collector is unchecked, since which series
@@ -262,13 +264,19 @@ func (c *Collector) collect(ctx context.Context) ([]prometheus.Metric, error) {
 		(SELECT count(*) FROM engine.people WHERE last_seen > now() - interval '24 hours'),
 		(SELECT count(*) FROM engine.people WHERE last_seen > now() - interval '7 days'),
 		(SELECT count(*) FROM engine.web_sessions WHERE expires_at > now()),
-		(SELECT count(*) FROM engine.templates WHERE enabled),
+		(SELECT count(*) FROM engine.template_bans),
 		(SELECT count(DISTINCT sub) FROM engine.web_sessions WHERE expires_at > now() AND last_seen > now() - interval '15 minutes')`).Scan(
 		&n[0], &n[1], &n[2], &n[3], &n[4], &n[5], &n[6], &n[7], &n[8], &n[9], &n[10], &n[11], &n[12], &n[13], &n[14], &n[15]); err != nil {
 		return nil, err
 	}
-	var disabled int64
-	if err := pool.QueryRow(ctx, "SELECT count(*) FROM engine.templates WHERE NOT enabled").Scan(&disabled); err != nil {
+	// Templates sites host (ADR-0034): their chart's, from their offers, and
+	// those their admins added in the console.
+	var chart, console int64
+	if err := pool.QueryRow(ctx, `SELECT
+		(SELECT coalesce(sum(jsonb_array_length(offer->'templates')), 0) FROM engine.sites
+			WHERE state = 'active' AND jsonb_typeof(offer->'templates') = 'array'),
+		(SELECT count(*) FROM engine.site_templates t JOIN engine.sites s ON s.name = t.site_name
+			WHERE t.spec IS NOT NULL AND s.state = 'active')`).Scan(&chart, &console); err != nil {
 		return nil, err
 	}
 	for i, d := range []*prometheus.Desc{joinRequests, joinCodes, invitations, hostingRequests, accessRequests, pendingAccess,
@@ -280,8 +288,9 @@ func (c *Collector) collect(ctx context.Context) ([]prometheus.Metric, error) {
 	gauge(peopleSignedIn, float64(n[12]), "7d")
 	gauge(peopleOnline, float64(n[15]))
 	gauge(signedIn, float64(n[13]))
-	gauge(templatesDesc, float64(n[14]), "true")
-	gauge(templatesDesc, float64(disabled), "false")
+	gauge(templatesDesc, float64(chart), "site")
+	gauge(templatesDesc, float64(console), "console")
+	gauge(templateBans, float64(n[14]))
 	return out, nil
 }
 

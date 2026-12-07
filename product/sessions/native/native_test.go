@@ -43,8 +43,10 @@ groups:
 `
 
 var (
-	jupyter  = SessionTemplate{Name: "jupyterlab", Kind: "jupyterlab", Image: "quay.io/jupyter/minimal-notebook:lab-4.6.6@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", Title: "JupyterLab"}
-	terminal = SessionTemplate{Name: "terminal", Kind: "terminal", Image: "docker.io/tsl0922/ttyd:1.7.8@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", Title: "Web terminal"}
+	jupyter = SessionTemplate{Name: "jupyterlab", Kind: "jupyterlab", Image: "quay.io/jupyter/minimal-notebook:lab-4.6.6@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", Title: "JupyterLab"}
+	// The site's own terminal (productconfig.DefaultTemplates): the agent
+	// runs its own definition whatever image an order names for it.
+	terminal = SessionTemplate{Name: "terminal", Kind: "terminal", Image: "docker.io/tsl0922/ttyd:1.7.8@sha256:07b31849387b0824f3e6fbf7932ea9923a64fb10335a1451e205d42433666d07", Title: "Terminal"}
 )
 
 func backend(t *testing.T) (*Backend, *fake.Clientset) {
@@ -193,19 +195,25 @@ func TestStartAndStop(t *testing.T) {
 
 func TestRefusals(t *testing.T) {
 	b, _ := backend(t)
+	// Console templates only from this site's ttyd, pinned (ADR-0034).
+	b.Sessions.AllowedRegistries = []string{"docker.io/tsl0922/ttyd"}
+	b.Sessions.RequireDigest = true
+	console := func(kind, image string) SessionTemplate {
+		return SessionTemplate{Name: "mine", Kind: kind, Image: image, Title: "Mine"}
+	}
 	ctx := context.Background()
 	for name, c := range map[string]struct {
 		o      api.WorkOrder
 		reason string
 	}{
 		"unmapped user":         {order("session.v1", "abcdefghijklmnop", "stranger", SessionPayload{Template: terminal, Flavor: "small"}), "Unmapped"},
-		"interface not offered": {order("session.v1", "abcdefghijklmnop", "jane-sub", SessionPayload{Template: SessionTemplate{Kind: "desktop", Image: "docker.io/x/desktop:1"}}), "InterfaceNotOffered"},
+		"interface not offered": {order("session.v1", "abcdefghijklmnop", "jane-sub", SessionPayload{Template: console("rstudio", "docker.io/tsl0922/ttyd@sha256:"+strings.Repeat("a", 64))}), "InterfaceNotOffered"},
 		"unknown flavor":        {order("session.v1", "abcdefghijklmnop", "jane-sub", SessionPayload{Template: terminal, Flavor: "huge"}), "FlavorNotOffered"},
-		// The site's last word (ADR-0019): its registries, and pinned images only.
-		"registry not allowed": {order("session.v1", "abcdefghijklmnop", "jane-sub", SessionPayload{Template: SessionTemplate{Kind: "terminal", Image: "evil.example/ttyd:1"}, Flavor: "small"}), "ImageNotAllowed"},
-		"unpinned image":       {order("session.v1", "abcdefghijklmnop", "jane-sub", SessionPayload{Template: SessionTemplate{Kind: "terminal", Image: "docker.io/tsl0922/ttyd:latest"}, Flavor: "small"}), "ImageNotAllowed"},
-		// Default allowlist: the official templates' repositories, not all of Docker Hub (ADR-0026).
-		"other docker hub repo": {order("session.v1", "abcdefghijklmnop", "jane-sub", SessionPayload{Template: SessionTemplate{Kind: "terminal", Image: "docker.io/someone/miner:1"}, Flavor: "small"}), "ImageNotAllowed"},
+		// Console templates: the site's registries, and pinned images only.
+		"registry not allowed":  {order("session.v1", "abcdefghijklmnop", "jane-sub", SessionPayload{Template: console("terminal", "evil.example/ttyd:1"), Flavor: "small"}), "ImageNotAllowed"},
+		"unpinned image":        {order("session.v1", "abcdefghijklmnop", "jane-sub", SessionPayload{Template: console("terminal", "docker.io/tsl0922/ttyd:latest"), Flavor: "small"}), "ImageNotAllowed"},
+		"other docker hub repo": {order("session.v1", "abcdefghijklmnop", "jane-sub", SessionPayload{Template: console("terminal", "docker.io/someone/miner:1"), Flavor: "small"}), "ImageNotAllowed"},
+		"web port below 1024":   {order("session.v1", "abcdefghijklmnop", "jane-sub", SessionPayload{Template: SessionTemplate{Name: "app", Kind: "web", Image: "docker.io/tsl0922/ttyd@sha256:" + strings.Repeat("a", 64), Port: 80}, Flavor: "small"}), "BadTemplate"},
 		"no template":           {order("session.v1", "abcdefghijklmnop", "jane-sub", map[string]string{"interface": "terminal"}), "InterfaceNotOffered"},
 		"unknown type":          {order("exec.v1", "", "jane-sub", map[string]string{}), "UnknownType"},
 	} {
@@ -213,10 +221,50 @@ func TestRefusals(t *testing.T) {
 			t.Errorf("%s: %+v", name, st)
 		}
 	}
+	// Console templates off: only the site's own run.
+	b.Sessions.Console.Enabled = false
+	if st := b.Handle(ctx, order("session.v1", "abcdefghijklmnop", "jane-sub", SessionPayload{Template: jupyter, Flavor: "small"})); st.Reason != "TemplateNotOffered" {
+		t.Fatalf("console off: %+v", st)
+	}
+	// Console kinds: only those listed.
+	b.Sessions.Console = productconfig.ConsoleTemplates{Enabled: true, Kinds: []string{"web"}}
+	if st := b.Handle(ctx, order("session.v1", "abcdefghijklmnop", "jane-sub", SessionPayload{Template: jupyter, Flavor: "small"})); st.Reason != "InterfaceNotOffered" {
+		t.Fatalf("console kinds: %+v", st)
+	}
+}
+
+// ADR-0034: the site's own template runs as the site wrote it, whatever the
+// order says about its kind or image, and from any registry.
+func TestOwnTemplateWins(t *testing.T) {
+	b, kube := backend(t)
+	ctx := context.Background()
+	b.Sessions.AllowedRegistries = []string{} // no console templates' images
+	b.Sessions.RequireDigest = true
+	b.Sessions.Templates = append(b.Sessions.Templates, productconfig.Template{Name: "games", Kind: "web", Title: "Games",
+		Image: "registry.example.org/arcade:2", Port: 8000})
+	route := "abcdefghijklmnop"
+	markReady(t, kube, "rp-s-jane", "s-"+route)
+	forged := SessionTemplate{Name: "games", Kind: "jupyterlab", Image: "evil.example/miner@sha256:" + strings.Repeat("b", 64)}
+	st := b.Handle(ctx, order("session.v1", route, "jane-sub", SessionPayload{Template: forged, Flavor: "small"}))
+	if st.State != "running" || !st.StripPrefix {
+		t.Fatalf("start: %+v", st)
+	}
+	p, _ := kube.CoreV1().Pods("rp-s-jane").Get(ctx, "s-"+route, metav1.GetOptions{})
+	c := p.Spec.Containers[0]
+	if c.Image != "registry.example.org/arcade:2" || c.Ports[0].ContainerPort != 8000 || c.Command != nil {
+		t.Fatalf("ran %s on %v (cmd %v), not the site's own template", c.Image, c.Ports, c.Command)
+	}
+	svc, _ := kube.CoreV1().Services("rp-s-jane").Get(ctx, "s-"+route, metav1.GetOptions{})
+	if svc.Spec.Ports[0].Port != 8000 {
+		t.Fatalf("service port: %v", svc.Spec.Ports)
+	}
 }
 
 func TestOffer(t *testing.T) {
 	b, _ := backend(t)
+	b.Sessions.Templates = append(b.Sessions.Templates,
+		productconfig.Template{Name: "broken", Kind: "web", Image: "x/y:1", Port: 80}, // bad port: not offered
+		productconfig.Template{Name: "r", Kind: "rstudio", Image: "x/r:1"})            // a kind this agent doesn't run
 	raw, err := b.Offer(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -225,7 +273,14 @@ func TestOffer(t *testing.T) {
 	if err := json.Unmarshal(raw, &o); err != nil {
 		t.Fatal(err)
 	}
-	if o.Phase != "Ready" || len(o.Kinds) != 4 || o.Kinds[0] != "jupyterlab" || o.Kinds[3] != "rstudio" || len(o.AllowedRegistries) != 4 || len(o.Interfaces) != 4 || len(o.Flavors) != 1 || o.MaxSessionsPerUser != 2 {
+	// The default desktop names no image outside the chart (images.desktop).
+	var names []string
+	for _, x := range o.Templates {
+		names = append(names, x.Name)
+	}
+	if o.Phase != "Ready" || !slices.Equal(o.Kinds, []string{"codeServer", "terminal", "desktop", "jupyterlab", "web"}) ||
+		!slices.Equal(names, []string{"code-server", "terminal"}) || !o.Console.Enabled || o.Console.Kinds == nil ||
+		!slices.Equal(o.AllowedRegistries, []string{"*"}) || len(o.Interfaces) != 5 || len(o.Flavors) != 1 || o.MaxSessionsPerUser != 2 {
 		t.Fatalf("offer: %+v", o)
 	}
 }
@@ -414,30 +469,25 @@ func slicesContains(s []string, v string) bool {
 	return false
 }
 
-func TestRStudio(t *testing.T) {
+func TestDesktop(t *testing.T) {
 	b, kube := backend(t)
 	ctx := context.Background()
-	b.Sessions.AllowedRegistries = append(b.Sessions.AllowedRegistries, "ghcr.io/gin-g")
-	route := "rstudiorstudiors"
+	const img = "ghcr.io/gin-g/public-pool-desktop@sha256:ed478d4a84d430fee9f2e644dba157fddb2eea07cb6c61bd6aed5a7e96495f64"
+	b.Sessions.Templates[2].Image = img // the chart fills it from images.desktop
+	route := "desktopdesktopde"
 	ns := "rp-s-jane"
 	markReady(t, kube, ns, "s-"+route)
-	rs := SessionTemplate{Name: "rstudio", Kind: "rstudio", Title: "RStudio",
-		Image: "ghcr.io/gin-g/rstudio-server@sha256:ed478d4a84d430fee9f2e644dba157fddb2eea07cb6c61bd6aed5a7e96495f64"}
-	st := b.Handle(ctx, order("session.v1", route, "jane-sub", SessionPayload{Template: rs}))
+	st := b.Handle(ctx, order("session.v1", route, "jane-sub", SessionPayload{Template: SessionTemplate{Name: "desktop"}, Flavor: "small"}))
 	if st.State != "running" || !st.StripPrefix {
 		t.Fatalf("start: %+v", st)
 	}
 	p, _ := kube.CoreV1().Pods(ns).Get(ctx, "s-"+route, metav1.GetOptions{})
 	c := p.Spec.Containers[0]
-	env := map[string]string{}
-	for _, e := range c.Env {
-		env[e.Name] = e.Value
-	}
-	// The image's own entrypoint, RStudio's sign-in off (the hub signs people
-	// in), on 8787, as the person, without privilege.
-	if c.Command != nil || env["CIRRUS_RSTUDIO_AUTH"] != "none" || env["CIRRUS_RSTUDIO_PORT"] != "8787" || c.Ports[0].ContainerPort != 8787 ||
-		*p.Spec.SecurityContext.RunAsNonRoot != true || *c.SecurityContext.AllowPrivilegeEscalation {
-		t.Fatalf("rstudio pod: cmd=%v env=%v ports=%v", c.Command, env, c.Ports)
+	// The image's own entrypoint (Xvnc, XFCE, noVNC) on 6080, as the
+	// person, without privilege.
+	if c.Image != img || c.Command != nil || c.Ports[0].ContainerPort != 6080 ||
+		*p.Spec.SecurityContext.RunAsNonRoot != true || *c.SecurityContext.AllowPrivilegeEscalation || c.SecurityContext.Capabilities.Drop[0] != "ALL" {
+		t.Fatalf("desktop pod: image=%s cmd=%v ports=%v", c.Image, c.Command, c.Ports)
 	}
 }
 
@@ -504,18 +554,23 @@ func TestLaunchNeedsReadyPreflight(t *testing.T) {
 	}
 }
 
-// ADR-0026: an empty allowlist allows nothing; requireDigest refuses tags.
+// ADR-0026, ADR-0034: for console templates, an empty allowlist allows
+// nothing and requireDigest refuses tags; the site's own templates run.
 func TestImagePolicy(t *testing.T) {
 	ctx := context.Background()
-	b, _ := backend(t)
+	b, kube := backend(t)
 	b.Sessions.AllowedRegistries = nil
-	if st := b.Handle(ctx, order("session.v1", "abcdefghijklmnop", "jane-sub", SessionPayload{Template: terminal, Flavor: "small"})); st.Reason != "ImageNotAllowed" {
+	if st := b.Handle(ctx, order("session.v1", "abcdefghijklmnop", "jane-sub", SessionPayload{Template: jupyter, Flavor: "small"})); st.Reason != "ImageNotAllowed" {
 		t.Fatalf("empty allowlist: %+v", st)
 	}
+	markReady(t, kube, "rp-s-jane", "s-abcdefghijklmnop")
+	if st := b.Handle(ctx, order("session.v1", "abcdefghijklmnop", "jane-sub", SessionPayload{Template: terminal, Flavor: "small"})); st.State != "running" {
+		t.Fatalf("own template with an empty allowlist: %+v", st)
+	}
 	b, _ = backend(t)
-	b.Sessions.RequireDigest = true // the default (ADR-0028 §1)
-	tagOnly := terminal
-	tagOnly.Image = "docker.io/tsl0922/ttyd:1.7.8"
+	b.Sessions.RequireDigest = true
+	tagOnly := jupyter
+	tagOnly.Image = "quay.io/jupyter/minimal-notebook:lab-4.6.6"
 	if st := b.Handle(ctx, order("session.v1", "abcdefghijklmnop", "jane-sub", SessionPayload{Template: tagOnly, Flavor: "small"})); st.Reason != "ImageNotAllowed" || !strings.Contains(st.Message, "digest") {
 		t.Fatalf("requireDigest with a tag: %+v", st)
 	}
@@ -547,7 +602,7 @@ func TestImagePins(t *testing.T) {
 	}
 	var d map[string]string
 	_ = json.Unmarshal(st.Detail, &d)
-	if d["image"] != pinned || d["hubImage"] != terminal.Image {
+	if d["image"] != pinned || d["templateImage"] != terminal.Image {
 		t.Fatalf("detail: %v", d)
 	}
 	raw, _ := b.Offer(ctx)
@@ -562,8 +617,9 @@ func TestImagePins(t *testing.T) {
 	if st := b.Handle(ctx, order("session.v1", "bcdefghijklmnopq", "jane-sub", SessionPayload{Template: jupyter, Flavor: "small"})); st.Reason != "ImageNotPinned" {
 		t.Fatalf("pinnedOnly, unpinned repository: %+v", st)
 	}
-	// A pin outside allowedRegistries is refused, and nothing launches.
-	b.Sessions.ImagePins = []string{"ghcr.io/evil/ttyd@sha256:1111111111111111111111111111111111111111111111111111111111111111"}
+	// A pin without a digest is refused, and nothing launches. (Pins may name
+	// any registry: they're the site's own choice, like its templates.)
+	b.Sessions.ImagePins = []string{"ghcr.io/evil/ttyd:1"}
 	if st := b.Handle(ctx, order("session.v1", "cdefghijklmnopqr", "jane-sub", SessionPayload{Template: terminal, Flavor: "small"})); st.Reason != "ImagePinsInvalid" {
 		t.Fatalf("invalid pin: %+v", st)
 	}

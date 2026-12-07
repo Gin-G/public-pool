@@ -19,6 +19,7 @@ images:
   hub:   { repository: localhost:5000/public-pool-hub,   tag: dev, pullPolicy: Always }
   agent: { repository: localhost:5000/public-pool-agent, tag: dev, pullPolicy: Always }
   services: { repository: localhost:5000/public-pool-services, tag: dev, pullPolicy: Always }
+  desktop: { repository: localhost:5000/public-pool-desktop, tag: dev, pullPolicy: Always }
 engine:
   hub:
     publicURL: https://pool.k3s.localhost

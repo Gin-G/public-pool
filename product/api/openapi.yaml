@@ -512,7 +512,7 @@ components:
       type: object
       required: [template]
       properties:
-        template: { type: string, description: "A template from the hub's catalog that the site offers (ADR-0019)" }
+        template: { type: string, description: "One of the site's templates (ADR-0034)" }
         flavor: { type: string, description: "One of the template's sizes at the site; omitted means its first" }
         datasets:
           type: array

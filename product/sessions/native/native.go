@@ -36,9 +36,9 @@ import (
 	"github.com/Gin-G/public-pool-src/product/identity"
 )
 
-// Payloads of the work orders this backend handles (ADR-0016, ADR-0019).
-// The hub resolves a catalog template into the payload; the site still
-// checks it against its own config before running anything.
+// Payloads of the work orders this backend handles (ADR-0016, ADR-0034).
+// The hub names one of this site's templates; the agent runs its own
+// definition of it, or a console template within this site's limits.
 type SessionPayload struct {
 	Template SessionTemplate `json:"template"`
 	Flavor   string          `json:"flavor"`
@@ -73,13 +73,17 @@ type SessionOwner struct {
 	Email string `json:"email"`
 }
 
-// SessionTemplate is a hub catalog template: a kind this backend runs, and
-// the image to run it with.
+// SessionTemplate is a template as an order names it, and as this site
+// offers its own (ADR-0034): a kind this backend runs and the image to run
+// it with. Port and StripPrefix are for kind "web" only.
 type SessionTemplate struct {
-	Name  string `json:"name"`
-	Kind  string `json:"kind"`
-	Image string `json:"image"`
-	Title string `json:"title"`
+	Name        string `json:"name"`
+	Kind        string `json:"kind"`
+	Image       string `json:"image"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+	Port        int32  `json:"port,omitempty"`
+	StripPrefix *bool  `json:"stripPrefix,omitempty"`
 }
 
 type StopPayload struct {
@@ -143,21 +147,22 @@ var Interfaces = map[string]Interface{
 		Env:         func(home string) []corev1.EnvVar { return []corev1.EnvVar{{Name: "HOME", Value: home}} },
 		StripPrefix: true,
 	},
-	"rstudio": {
-		Name: "rstudio", Title: "RStudio", Port: 8787,
-		// Images built like the official RStudio Server template image
-		// (its CIRRUS_RSTUDIO_* variables are the image's own): its entrypoint runs
-		// rserver as the person's own uid with no root at start, keeps its
-		// state in /tmp, and ends the session when idle. RStudio's own
-		// sign-in is off: the hub signs people in, and only the agent can
-		// reach the pod (NetworkPolicy). rserver serves at / and redirects
-		// to absolute URLs; the hub strips and restores the prefix.
-		Env: func(home string) []corev1.EnvVar {
-			return []corev1.EnvVar{{Name: "HOME", Value: home},
-				{Name: "CIRRUS_RSTUDIO_AUTH", Value: "none"},
-				{Name: "CIRRUS_RSTUDIO_PORT", Value: "8787"},
-				{Name: "CIRRUS_RSTUDIO_STATE_DIR", Value: "/tmp/cirrus-rstudio"}}
-		},
+	"desktop": {
+		Name: "desktop", Title: "Desktop", Port: 6080,
+		// The Public Pool desktop image (product/images/desktop): Xvnc on
+		// localhost, XFCE, and noVNC served by websockify on 6080, as the
+		// person's own uid. It has no login of its own: the hub signs people
+		// in, and only the agent can reach the pod (NetworkPolicy). noVNC
+		// serves at / and finds its WebSocket under the page's path, so the
+		// hub strips the prefix.
+		Env:         func(home string) []corev1.EnvVar { return []corev1.EnvVar{{Name: "HOME", Value: home}} },
+		StripPrefix: true,
+	},
+	"web": {
+		// Any image that serves HTTP (ADR-0034): its own entrypoint, on the
+		// port its template names (Port here is only the default).
+		Name: "web", Title: "Web app", Port: 8080,
+		Env:         func(home string) []corev1.EnvVar { return []corev1.EnvVar{{Name: "HOME", Value: home}} },
 		StripPrefix: true,
 	},
 }
@@ -214,11 +219,14 @@ type offerInterface struct {
 
 type offer struct {
 	Phase string `json:"phase"`
-	// Kinds this site runs, and the registries template images may come
-	// from (ADR-0019): the hub offers only catalog templates that fit.
-	Kinds             []string `json:"kinds"`
-	AllowedRegistries []string `json:"allowedRegistries"`
-	RequireDigest     bool     `json:"requireDigest,omitempty"`
+	// Kinds this site runs (ADR-0016), and what it hosts (ADR-0034): its
+	// own templates, and whether (and of which kinds, from which
+	// registries) its admins may add more in the hub console.
+	Kinds             []string          `json:"kinds"`
+	Templates         []SessionTemplate `json:"templates"`
+	Console           offerConsole      `json:"console"`
+	AllowedRegistries []string          `json:"allowedRegistries"`
+	RequireDigest     bool              `json:"requireDigest,omitempty"`
 	// ImagePins: the versions this site runs (ADR-0032), and whether it runs
 	// nothing else; the hub shows where they differ from its templates.
 	ImagePins  []string `json:"imagePins"`
@@ -247,6 +255,27 @@ type offer struct {
 	HubAllowedWithin []string `json:"hubAllowedWithin"`
 }
 
+// offerConsole: what the hub console may add at this site (ADR-0034).
+type offerConsole struct {
+	Enabled bool     `json:"enabled"`
+	Kinds   []string `json:"kinds"` // empty: any of the site's kinds
+}
+
+// OwnTemplates are this site's own templates it can run: a kind it runs,
+// an image, and (web) a valid port.
+func (b *Backend) OwnTemplates() []SessionTemplate {
+	out := []SessionTemplate{}
+	for _, t := range b.Sessions.Templates {
+		if _, _, _, refused := b.resolve(SessionTemplate{Name: t.Name}); refused != nil {
+			b.logf("template not offered", "template", t.Name, "reason", refused.Message)
+			continue
+		}
+		st, _ := b.own(t.Name)
+		out = append(out, st)
+	}
+	return out
+}
+
 func (b *Backend) Offer(ctx context.Context) (json.RawMessage, error) {
 	sum := b.cachedPreflight(ctx)
 	o := offer{Phase: "Unknown", Flavors: b.Capacity.Flavors, Limits: b.Capacity.Limits, MaxSessionsPerUser: b.Capacity.MaxSessionsPerUser, AgentVersion: b.AgentVersion}
@@ -272,6 +301,11 @@ func (b *Backend) Offer(ctx context.Context) (json.RawMessage, error) {
 			o.Kinds = append(o.Kinds, name)
 			o.Interfaces = append(o.Interfaces, offerInterface{Name: name, Title: i.Title})
 		}
+	}
+	o.Templates = b.OwnTemplates()
+	o.Console = offerConsole{Enabled: b.Sessions.Console.Enabled, Kinds: b.Sessions.Console.Kinds}
+	if o.Console.Kinds == nil {
+		o.Console.Kinds = []string{}
 	}
 	o.HubAllowedWithin = b.Network.HubAllowedWithin
 	if o.HubAllowedWithin == nil {
@@ -492,9 +526,75 @@ func (b *Backend) sessionTimeouts(p SessionPayload) (idle, maxLifetime time.Dura
 	return durations.Shorter(idle, capIdle), durations.Shorter(maxLifetime, capMax), nil
 }
 
+// logf logs at debug, if the backend has a logger.
+func (b *Backend) logf(msg string, args ...any) {
+	if b.Log != nil {
+		b.Log.Debug(msg, args...)
+	}
+}
+
+// refusal is a failed status for an order this site won't run.
+func refusal(reason, format string, a ...any) *api.WorkOrderStatus {
+	s := failed(reason, format, a...)
+	return &s
+}
+
+// own returns this site's own template by name (ADR-0034).
+func (b *Backend) own(name string) (SessionTemplate, bool) {
+	for _, t := range b.Sessions.Templates {
+		if t.Name == name {
+			return SessionTemplate{Name: t.Name, Kind: t.Kind, Image: t.Image, Title: t.Title,
+				Description: t.Description, Port: t.Port, StripPrefix: t.StripPrefix}, true
+		}
+	}
+	return SessionTemplate{}, false
+}
+
+// resolve decides what an order's template runs as here (ADR-0034): this
+// site's own template of that name, whatever the hub sent for it; else, if
+// the site lets its admins add templates in the console, the hub's, of a
+// kind the site allows for those. own reports which.
+func (b *Backend) resolve(want SessionTemplate) (t SessionTemplate, iface Interface, own bool, refused *api.WorkOrderStatus) {
+	t, own = b.own(want.Name)
+	if !own {
+		if !b.Sessions.Console.Enabled {
+			return t, iface, false, refusal("TemplateNotOffered", "this site doesn't host %q", want.Name)
+		}
+		t = want
+		if k := b.Sessions.Console.Kinds; len(k) > 0 && !slices.Contains(k, t.Kind) {
+			return t, iface, false, refusal("InterfaceNotOffered", "this site doesn't run %q templates added in the console (publicPool.sessions.console.kinds)", t.Kind)
+		}
+	}
+	iface, known := Interfaces[t.Kind]
+	if t.Kind == "" || !known || !enabled(b.Sessions.Interfaces, t.Kind) {
+		return t, iface, own, refusal("InterfaceNotOffered", "this site doesn't run %q sessions", t.Kind)
+	}
+	if t.Kind == "web" {
+		if err := CheckWebPort(t.Port); err != nil {
+			return t, iface, own, refusal("BadTemplate", "the template %q: %v", t.Name, err)
+		}
+		iface.Port = t.Port
+		iface.StripPrefix = t.StripPrefix == nil || *t.StripPrefix
+	}
+	if t.Image == "" {
+		return t, iface, own, refusal("BadTemplate", "the template %q names no image", t.Name)
+	}
+	return t, iface, own, nil
+}
+
+// CheckWebPort: a "web" template's port. Sessions run as a non-root uid
+// with no capabilities, so they can't listen below 1024.
+func CheckWebPort(port int32) error {
+	if port < 1024 || port > 65535 {
+		return fmt.Errorf("a web template's port must be 1024-65535, not %d", port)
+	}
+	return nil
+}
+
 // pins parses the site's image pins (ADR-0032).
 func (b *Backend) pins() (imageref.Pins, error) {
-	return imageref.ParsePins(b.Sessions.ImagePins, b.Sessions.AllowedRegistries)
+	// Pins are the site's own choice, like its templates: any registry.
+	return imageref.ParsePins(b.Sessions.ImagePins, []string{"*"})
 }
 
 // SessionBase is the path a session is served under on the sessions host
@@ -510,14 +610,13 @@ func (b *Backend) start(ctx context.Context, o api.WorkOrder) api.WorkOrderStatu
 	if st, ok := b.launchGate(ctx); !ok {
 		return st
 	}
-	// The site's last word on what runs here (ADR-0019): a kind its config
-	// enables, and a pinned image from a registry its config allows.
-	kind := p.Template.Kind
-	iface, known := Interfaces[kind]
-	if kind == "" || !known || !enabled(b.Sessions.Interfaces, kind) {
-		return failed("InterfaceNotOffered", "this site doesn't run %q sessions", kind)
+	// What runs is this site's choice (ADR-0034): its own template by that
+	// name, as it wrote it, else a console template within its limits.
+	tpl, iface, own, refused := b.resolve(p.Template)
+	if refused != nil {
+		return *refused
 	}
-	img := p.Template.Image
+	img := tpl.Image
 	if err := imageref.Check(img); err != nil {
 		return failed("ImageNotAllowed", "the template's image %q: %v", img, err)
 	}
@@ -526,17 +625,19 @@ func (b *Backend) start(ctx context.Context, o api.WorkOrder) api.WorkOrderStatu
 	if err != nil {
 		return failed("ImagePinsInvalid", "publicPool.sessions.imagePins: %v", err)
 	}
-	hubImage := img
+	templateImage := img
 	if pin, ok := pins.For(img); ok {
 		img = pin
 	} else if b.Sessions.PinnedOnly {
 		return failed("ImageNotPinned", "this site runs only the image versions it pins (publicPool.sessions.pinnedOnly), and pins none for %s", imageref.Repository(img))
 	}
-	if !imageref.RegistryAllowed(img, b.Sessions.AllowedRegistries) {
-		return failed("ImageNotAllowed", "this site doesn't allow the image %q (publicPool.sessions.allowedRegistries)", img)
-	}
-	if b.Sessions.RequireDigest && !imageref.Pinned(img) {
-		return failed("ImageNotAllowed", "this site runs only images pinned by digest (publicPool.sessions.requireDigest); %q has none", img)
+	if !own {
+		if !imageref.RegistryAllowed(img, b.Sessions.AllowedRegistries) {
+			return failed("ImageNotAllowed", "this site doesn't allow the image %q for console templates (publicPool.sessions.allowedRegistries)", img)
+		}
+		if b.Sessions.RequireDigest && !imageref.Pinned(img) {
+			return failed("ImageNotAllowed", "this site runs console templates only with images pinned by digest (publicPool.sessions.requireDigest); %q has none", img)
+		}
 	}
 	var flavor engineconfig.Flavor
 	if p.Size != nil {
@@ -645,13 +746,13 @@ func (b *Backend) start(ctx context.Context, o api.WorkOrder) api.WorkOrderStatu
 	if st := b.waitReady(ctx, ns, name); st.State != "" {
 		return st
 	}
-	title := p.Template.Title
+	title := tpl.Title
 	if title == "" {
 		title = iface.Title
 	}
-	d := map[string]string{"template": p.Template.Name, "interface": kind, "image": img, "flavor": flavor.Name, "username": who.Username}
-	if imageref.Canonical(hubImage) != imageref.Canonical(img) {
-		d["hubImage"] = hubImage // the site ran its own pinned version (ADR-0032)
+	d := map[string]string{"template": tpl.Name, "interface": tpl.Kind, "image": img, "flavor": flavor.Name, "username": who.Username}
+	if imageref.Canonical(templateImage) != imageref.Canonical(img) {
+		d["templateImage"] = templateImage // the site ran its own pinned version (ADR-0032)
 	}
 	detail, _ := json.Marshal(d)
 	return api.WorkOrderStatus{State: "running", Message: title + " is ready", Detail: detail, StripPrefix: iface.StripPrefix}

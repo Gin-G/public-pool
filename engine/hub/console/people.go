@@ -254,13 +254,15 @@ type siteData struct {
 	Return   string
 	// Tab: overview, apps (templates and sizes), networks, limits, access.
 	Tab string
-	// Templates: the hub catalog as this site sees it (ADR-0019).
-	Templates []templates.SiteTemplate
-	// Suggestions: this site's suggested catalog changes, newest first, and
-	// the kinds it runs (to suggest one) (ADR-0028 §1).
-	Suggestions []templates.Suggestion
-	Kinds       []string
-	Sizes       []string // the site's size names
+	// Templates: what this site hosts (ADR-0034): its chart's and its
+	// console templates. ConsoleKinds: the kinds its admins may add here
+	// (nil: the site takes none from the console); Registries and
+	// RequireDigest: where their images may come from.
+	Templates     []templates.SiteTemplate
+	ConsoleKinds  []string
+	Registries    []string
+	RequireDigest bool
+	Sizes         []string // the site's size names
 	// SizeRows: the site's sizes in full (ADR-0021); CustomSizes when its
 	// admins defined them here (else they come from the site's chart).
 	SizeRows    []templates.SiteSize
@@ -352,10 +354,7 @@ func (c *Console) sitePage(w http.ResponseWriter, r *http.Request, s *Session) {
 				}
 				d.Templates, err = c.cfg.Templates.ForSite(ctx, name, caps)
 			}
-			if err == nil {
-				d.Kinds = caps.Kinds
-				d.Suggestions, err = c.cfg.Templates.SiteSuggestions(ctx, name, 20)
-			}
+			d.ConsoleKinds, d.Registries, d.RequireDigest = caps.ConsoleKinds(), caps.AllowedRegistries, caps.RequireDigest
 			if err == nil {
 				d.HubAllowedWithin = caps.HubAllowedWithin
 				d.Networks, err = c.cfg.Templates.SiteNetworks(ctx, name, caps)

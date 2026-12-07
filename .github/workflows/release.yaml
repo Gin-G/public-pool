@@ -4,7 +4,7 @@
 # build (environment "release": protect it with required reviewers in the
 # repository settings; it may push packages):
 #  1. checks the tag names a commit on main;
-#  2. builds public-pool-{hub,agent,services} (linux/amd64 + linux/arm64),
+#  2. builds public-pool-{hub,agent,services,desktop} (linux/amd64 + linux/arm64),
 #     with SBOM and SLSA provenance attestations, and pushes them to ghcr.io
 #     tagged X.Y.Z and sha-<12 hex>;
 #  3. signs each image by digest with cosign, keyless (GitHub's OIDC identity

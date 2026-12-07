@@ -320,7 +320,7 @@ func TestInviteConfirmApprove(t *testing.T) {
 	if !strings.Contains(site, `<div class="gauges large">`) || strings.Contains(site, "Networks sessions at") || !strings.Contains(site, `href="/sites/site-a?tab=networks"`) {
 		t.Fatal("the site page opens on Overview, with tabs")
 	}
-	for tab, want := range map[string]string{"apps": "Templates at site-a", "networks": "Networks sessions at site-a", "limits": "Limits at site-a", "access": "Who may use site-a"} {
+	for tab, want := range map[string]string{"apps": "What site-a hosts", "networks": "Networks sessions at site-a", "limits": "Limits at site-a", "access": "Who may use site-a"} {
 		b := jane.get("/sites/site-a?tab=" + tab).Body.String()
 		// (Networks has no form while the site lets the hub open no ranges.)
 		if !strings.Contains(b, want) || (tab != "networks" && !strings.Contains(b, `name="return" value="/sites/site-a?tab=`+tab+`"`)) {

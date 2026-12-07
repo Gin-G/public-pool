@@ -54,13 +54,15 @@ echo "target: $(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.
 
 step "2. images"
 if [[ "${SKIP_BUILD:-}" != 1 ]]; then
-  for c in hub agent services; do
+  for c in hub agent services desktop; do
     echo "  building public-pool-${c}"
     dockerfile="${REPO_ROOT}/cmd/public-pool-${c}/Dockerfile"
+    context="${REPO_ROOT}"
     [[ "${c}" == services ]] && dockerfile="${REPO_ROOT}/product/Dockerfile"
+    [[ "${c}" == desktop ]] && context="${REPO_ROOT}/product/images/desktop" && dockerfile="${context}/Dockerfile"
     docker build -q -f "${dockerfile}" \
       --build-arg VERSION="0.1.0-e2e+$(git -C "${REPO_ROOT}" rev-parse --short HEAD)" \
-      -t "localhost/public-pool-${c}:e2e" "${REPO_ROOT}" >/dev/null 2>&1
+      -t "localhost/public-pool-${c}:e2e" "${context}" >/dev/null 2>&1
     archive="$(mktemp --suffix=.tar)"
     docker save -o "${archive}" "localhost/public-pool-${c}:e2e" >/dev/null
     "${KIND}" load image-archive "${archive}" --name "${CLUSTER}" >/dev/null

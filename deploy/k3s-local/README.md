@@ -236,7 +236,7 @@ kubectl -n public-pool rollout restart deploy/rp-public-pool-agent
 ### Launch a session
 
 Once the site is approved, sign in as `operator@example.org` and click
-**Launch** (or open <https://pool.k3s.localhost/app/>). Pick JupyterLab, the
+**Launch** (or open <https://pool.k3s.localhost/app/>). Pick the desktop, the
 web terminal, or code-server, and **Launch**. The first start pulls the image,
 so give it a minute or two; the page refreshes until it's running. **Open**
 takes you to the session under its own path on the sessions host
@@ -271,7 +271,7 @@ python3 deploy/k3s-local/hub-e2e.py
 | E11 | The internal listener isn't reachable on either host; the old activation-key endpoint is gone; the agent API refuses requests without a DPoP proof |
 | E12 | With `localJoin` on (the default): the hub's own cluster asks without an invitation or code, is marked as such, and joins with one approval |
 | E13 | With `freshLogin=1m`, a stale sign-in is renewed with at most one prompt and lands back on the form; the stale submission doesn't go through |
-| E14 | The operator launches JupyterLab, a web terminal, and code-server from the launch page; each runs at the site as the mapped account, opens on its own session host through the hub tunnel, refuses anyone else, and stops |
+| E14 | The operator launches a web terminal, code-server and the desktop from the launch page; each runs at the site as the mapped account, opens on its own session host through the hub tunnel, refuses anyone else, and stops |
 
 E1–E11 run with `engine.site.localJoin=false`; E12 turns it back on. It resets the hub's enrollment tables and the agent's Secrets first
 (`--keep` to skip). `scenarios.sh` also runs against this `hub+site` install.

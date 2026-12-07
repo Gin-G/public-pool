@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build and push the Public Pool images (linux/amd64 + linux/arm64):
 # public-pool-hub, -agent (Go, cross-compiled), -services (Python, wheels
-# fetched for the target platform).
+# fetched for the target platform), -desktop (Debian, XFCE, noVNC; the
+# built-in desktop template, ADR-0034).
 # Used by .github/workflows/images.yaml and release.yaml.
 #
 #   build-images.sh VERSION OUT_FILE TAG...
@@ -30,10 +31,12 @@ docker buildx inspect rp-builder >/dev/null 2>&1 || docker buildx create --use -
 docker buildx use rp-builder
 
 : > "$out"
-for component in hub agent services; do
+for component in hub agent services desktop; do
   repo="${IMAGE_PREFIX}/public-pool-${component}"
   dockerfile="cmd/public-pool-${component}/Dockerfile"
+  context=.
   [[ "${component}" == services ]] && dockerfile="product/Dockerfile"
+  [[ "${component}" == desktop ]] && dockerfile="product/images/desktop/Dockerfile" && context=product/images/desktop
   args=()
   for t in "$@"; do args+=(--tag "${repo}:${t}"); done
   meta="$(mktemp)"
@@ -45,7 +48,7 @@ for component in hub agent services; do
     --label "org.opencontainers.image.version=${version}" \
     --metadata-file "$meta" \
     --sbom=true --provenance=mode=max \
-    "${args[@]}" --push .
+    "${args[@]}" --push "${context}"
   digest="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' "$meta")"
   [[ "$digest" == sha256:* ]] || { echo "no digest for ${component}" >&2; exit 1; }
   echo "${component} ${repo} ${digest}" >> "$out"

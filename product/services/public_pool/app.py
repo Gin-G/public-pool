@@ -131,7 +131,7 @@ def create_app(settings: Settings, hub: HubClient | None = None) -> FastAPI:
         offer = o.get("offer") or {}
         if not isinstance(offer, dict):
             raise TypeError("offer")
-        # The hub sends the templates launchable at this site (its catalog,
+        # The hub sends the templates launchable at this site (its own,
         # as the site configured it), each with the sizes it may use.
         # The site's sizes in full (CPU, memory, GPUs), as the hub has them.
         sizes = {f.get("name"): f for f in o.get("sizes") or offer.get("flavors") or []}
@@ -173,8 +173,8 @@ def create_app(settings: Settings, hub: HubClient | None = None) -> FastAPI:
         return None
 
     def apps_of(sites: list[dict]) -> list[dict]:
-        """The apps (catalog templates) the person may launch, in catalog
-        order, each with the sites offering it and its sizes there."""
+        """The apps (sites' templates, by name) the person may launch, each
+        with the sites offering it and its sizes there (ADR-0034)."""
         apps: dict[str, dict] = {}
         for o in sites:
             if not o.get("access"):
@@ -188,7 +188,7 @@ def create_app(settings: Settings, hub: HubClient | None = None) -> FastAPI:
                         "kind": t.get("kind", ""),
                         "icon": ICONS.get(t.get("kind", ""), "app"),
                         # The template's own icon on the hub (uploaded, or
-                        # an official template's), else the glyph by kind.
+                        # else its kind's built-in one), else the glyph by kind.
                         "icon_url": icon_url(t.get("icon", "")),
                         "description": t.get("description", ""),
                         "sites": [],
@@ -699,12 +699,12 @@ def create_app(settings: Settings, hub: HubClient | None = None) -> FastAPI:
     return app
 
 
-# Tile icons by template kind (templates/icons.html draws them).
+# Tile icons by template kind (templates/icons.html draws them); a site's
+# "web" templates and unknown kinds get the generic one.
 ICONS = {
     "jupyterlab": "jupyter",
     "terminal": "term",
     "codeServer": "code",
-    "rstudio": "r",
     "desktop": "desktop",
 }
 

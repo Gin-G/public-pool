@@ -1,6 +1,6 @@
 # ADR-0028: Foundation hardening: operator-pinned templates, a fence on everything the agent creates, forward-only orders, least-privilege networks
 
-- **Status:** Accepted (2026-11-25)
+- **Status:** Accepted (2026-11-25). §1 superseded by [ADR-0034](0034-sites-own-templates.md) (2026-12-07): sites own their templates.
 - **Date:** 2026-11-25
 - **Deciders:** project lead
 - **Related:** ADR-0016, ADR-0023, ADR-0026, ADR-0027,
@@ -49,6 +49,8 @@ rendered chart (2026-11-24: the site side, the hub, the chart) found:
 ## Decision
 
 ### 1. Templates belong to the hub operator, pinned by digest
+
+> Superseded by ADR-0034: sites own their templates; operators only ban.
 
 - A template is one of the kinds whose pod shape is compiled into the agent
   (JupyterLab, terminal, code-server, RStudio). The hub operator gives it

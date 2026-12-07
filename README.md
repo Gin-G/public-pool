@@ -1,14 +1,15 @@
 # Public Pool
 
 > **Status: Phase 1, working code.** The hub (console, enrollment, work
-> orders, tunnel, limits), the site agent, and JupyterLab, terminal and
-> code-server sessions run today on local k3s, kind and Codespaces. Datasets,
+> orders, tunnel, limits), the site agent, and terminal, code-server and
+> browser-desktop sessions run today on local k3s, kind and Codespaces. Each
+> site decides what it hosts (ADR-0034). Datasets,
 > environment profiles and the CILogon integration are next. What's designed
 > but not built yet is listed in [`AGENTS.md`](AGENTS.md).
 
-**Public Pool gives researchers one central place to launch a terminal or a
-UI (VS Code / code-server, JupyterLab, a Linux desktop) running right next to
-large datasets that would be painful to move.**
+**Public Pool gives people one central place to launch a terminal or a UI
+(VS Code / code-server, a Linux desktop, or any web app a site hosts) running
+right next to large datasets, or bigger machines, than they have at home.**
 
 This repository is the source: hub, site agent, services, CRDs, APIs, design
 docs and ADRs. **To install Public Pool**, use
@@ -35,7 +36,7 @@ researcher in a session next to that site's data in under one day.**
 1. Log in once at the central portal (ACCESS through CILogon).
 2. Find a dataset, or pick a site.
 3. See which pool sites host that data and allow you to use them.
-4. Launch a terminal, code-server, JupyterLab, or a desktop at that site, with
+4. Launch a terminal, code-server, a desktop, or whatever else that site hosts, with
    the data mounted and your personal environment applied.
 5. Work, then stop the session (or let it idle out).
 

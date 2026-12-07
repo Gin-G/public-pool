@@ -747,7 +747,7 @@ paths:
       x-public-pool-listener: [internal]
       tags: [internal]
       summary: Sites with their latest offer, health, and whether their tunnel is up
-      description: "Each site also carries the templates and sizes launchable there (ADR-0019), and inUse: what everyone's live sessions use at the site (sessions, CPU, memory, GPUs) with the site's limits for everyone together (ADR-0022), for the launch page's site gauges. Totals only, never who."
+      description: "Each site also carries the templates and sizes launchable there: its own templates and those its admins added in the console, minus what is off or banned (ADR-0034), and inUse: what everyone's live sessions use at the site (sessions, CPU, memory, GPUs) with the site's limits for everyone together (ADR-0022), for the launch page's site gauges. Totals only, never who."
       security:
         - hubInternal: []
       x-public-pool-roles:
@@ -761,7 +761,7 @@ paths:
       x-public-pool-listener: [internal]
       tags: [internal]
       summary: Queue a work order for a site (session.v1, session-stop.v1)
-      description: "The caller passes the browser's console sign-in (cookie); the order is for that person, never one the caller names, and a launch carries their ID token for the site to verify (401 LoginExpired when it is too old). For session.v1 the caller names a catalog template and a size (template, flavor); the hub refuses one not launchable at the site, or an owner without access, and writes the payload itself (ADR-0017, ADR-0019, ADR-0023). A session.v1 order is refused with 409 while the site is cordoned or its latest offer isn't Ready (ADR-0024, ADR-0026); a session-stop.v1 with 409 when the session has ended or a stop is already on its way (ADR-0028 §4). Every order is signed by the hub's key in OpenBao."
+      description: "The caller passes the browser's console sign-in (cookie); the order is for that person, never one the caller names, and a launch carries their ID token for the site to verify (401 LoginExpired when it is too old). For session.v1 the caller names one of the site's templates and a size (template, flavor); the hub refuses one not launchable at the site, or an owner without access, and writes the payload itself (ADR-0017, ADR-0023, ADR-0034). A session.v1 order is refused with 409 while the site is cordoned or its latest offer isn't Ready (ADR-0024, ADR-0026); a session-stop.v1 with 409 when the session has ended or a stop is already on its way (ADR-0028 §4). Every order is signed by the hub's key in OpenBao."
       security:
         - hubInternal: []
       x-public-pool-roles:

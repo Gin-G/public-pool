@@ -116,10 +116,13 @@ func (c *Console) scheduleWindow(w http.ResponseWriter, r *http.Request, s *Sess
 		return
 	}
 	msg := "Scheduled. People see it in the hub now"
+	// In force yet: judged after saving, since a window that starts "now"
+	// starts at the time it was saved, after the form was read.
+	started := win.InForce(time.Now().UTC())
 	switch {
-	case win.Action == maintenance.ActionDrain && !now.Before(win.StartsAt):
+	case win.Action == maintenance.ActionDrain && started:
 		msg = "Draining now: no new sessions, and running sessions are being stopped"
-	case win.Action == maintenance.ActionCordon && !now.Before(win.StartsAt):
+	case win.Action == maintenance.ActionCordon && started:
 		msg = "Cordoned now: no new sessions; running sessions keep going"
 	}
 	if n := c.emailWindow(win); n > 0 {

@@ -430,7 +430,7 @@ func (s *Service) Remove(ctx context.Context, actor string, roles access.Roles, 
 var siteTables = []string{
 	"engine.maintenance_windows", "engine.favorites", "engine.site_contacts", "engine.site_users", "engine.site_denials",
 	"engine.pending_access", "engine.access_requests", "engine.site_templates", "engine.site_sizes", "engine.limits",
-	"engine.site_networks",
+	"engine.site_networks", "engine.template_bans",
 }
 
 // Delete forgets a site that left or was revoked (pool operators only):

@@ -3,6 +3,10 @@
 # objects with the same ones.
 publicPool:
   sessions:
+    # Console templates (ADR-0034) only from these repositories, by digest:
+    # the strict end of what a site may choose (the chart default is "*").
+    allowedRegistries: [quay.io/jupyter, docker.io/codercom/code-server, docker.io/tsl0922/ttyd]
+    requireDigest: true
     # ADR-0032: the site runs its own version of this repository, and only
     # pinned images.
     imagePins: [quay.io/jupyter/minimal-notebook:lab-4.6.5@sha256:5555555555555555555555555555555555555555555555555555555555555555]

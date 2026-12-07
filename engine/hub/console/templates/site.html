@@ -21,66 +21,66 @@
 
 {{if eq .Tab "apps"}}
 <section>
-  <h2>Templates at {{.Site.Name}}</h2>
-  <p class="hint">The pool's templates as this site sees them. Turn off what {{.Site.Name}} shouldn't offer, and choose which of its sizes each may use. New templates come from the pool operators.</p>
-  {{$site := .Site.Name}}{{$sizes := .Sizes}}
+  <h2>What {{.Site.Name}} hosts</h2>
+  <p class="hint">This site decides what it hosts (ADR-0034): the templates in its chart values (<code>publicPool.sessions.templates</code>), plus any its admins add below. Turn any off here and choose which sizes each may use. The pool's operators can't change them; they can only ban one from the pool.</p>
+  {{$site := .Site.Name}}{{$sizes := .Sizes}}{{$kinds := .ConsoleKinds}}
   {{with .Templates}}
-  <table>
-    <tr><th>Template</th><th>Here</th><th>Sizes</th><th></th></tr>
-    {{range .}}
-    <tr>
-      <td><strong>{{.Title}}</strong>{{with .Description}}<br><span class="hint">{{.}}</span>{{end}}<br><code class="fp hint">{{.Image}}</code>{{with .SiteImage}}<br><span class="version-differs">This site runs its own version: <code class="fp">{{.}}</code> (publicPool.sessions.imagePins)</span>{{end}}</td>
-      <td>{{if not .Enabled}}<span class="state suspended">off</span> <span class="hint">by the pool operators</span>{{else if .Blocked}}<span class="state suspended">can't run</span> <span class="hint">{{.Blocked}}</span>{{else if .SiteEnabled}}<span class="state active">offered</span>{{else}}<span class="state suspended">off here</span>{{end}}</td>
-      <td colspan="2">
-        {{if and .Enabled (not .Blocked)}}
-        <form method="post" action="/sites/{{$site}}/templates/{{.Name}}" class="inline">
-          <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}">
-          {{$on := .Sizes}}
-          {{range $sizes}}<label class="check"><input type="checkbox" name="size" value="{{.}}"{{if has $on .}} checked{{end}}> {{.}}</label>{{end}}
-          <label class="check"><input type="checkbox" name="enabled" value="1"{{if .SiteEnabled}} checked{{end}}> Offer here</label>
-          <button type="submit" class="secondary">Save</button>
-        </form>
-        {{end}}
-      </td>
-    </tr>
+  {{range .}}
+  <details class="template-card"{{if or .Banned .Blocked .Shadowed}} open{{end}}>
+    <summary>{{template "template-icon" .}} <strong>{{.Title}}</strong> <span class="hint">{{.Name}} · {{.Kind}} · {{if eq .Source "console"}}added here{{else}}in the site's chart{{end}}</span>
+      {{if .Banned}}<span class="state suspended">banned</span>{{else if .Shadowed}}<span class="state suspended">replaced</span>{{else if .Blocked}}<span class="state suspended">can't run</span>{{else if .SiteEnabled}}<span class="state active">offered</span>{{else}}<span class="state suspended">off here</span>{{end}}</summary>
+    <p class="hint">{{with .Description}}{{.}}<br>{{end}}<code class="fp">{{.Image}}</code>{{if eq .Kind "web"}} · port {{.Port}}{{end}}{{with .SiteImage}}<br><span class="version-differs">This site runs its own version: <code class="fp">{{.}}</code> (publicPool.sessions.imagePins)</span>{{end}}</p>
+    {{with .Banned}}<p class="notice">The pool's operators banned it: {{.}}. Nobody can launch it through this hub.</p>{{end}}
+    {{with .Blocked}}<p class="notice">{{.}}</p>{{end}}
+    {{if .Shadowed}}<p class="notice">The site's chart now has a template of the same name; that one runs. Delete this one.</p>{{end}}
+    {{if not .Blocked}}
+    <form method="post" action="/sites/{{$site}}/templates/{{.Name}}" class="inline">
+      <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}">
+      {{$on := .Sizes}}
+      {{range $sizes}}<label class="check"><input type="checkbox" name="size" value="{{.}}"{{if has $on .}} checked{{end}}> {{.}}</label>{{end}}
+      <label class="check"><input type="checkbox" name="enabled" value="1"{{if .SiteEnabled}} checked{{end}}> Offer here</label>
+      <button type="submit" class="secondary">Save</button>
+    </form>
     {{end}}
-  </table>
-  {{else}}<p class="empty">The pool has no templates yet; a pool operator adds them.</p>{{end}}
+    <form method="post" action="/sites/{{$site}}/templates/{{.Name}}/edit" class="stack" enctype="multipart/form-data">
+      <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}">
+      {{if eq .Source "console"}}
+      <label>Title <input name="title" value="{{.Title}}" required maxlength="80"></label>
+      <label>Description <input name="description" value="{{.Description}}" maxlength="500"></label>
+      <label>Kind <select name="kind">{{$k := .Kind}}{{range $kinds}}<option value="{{.}}"{{if eq . $k}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+      <label>Image <input name="image" value="{{.Image}}" required maxlength="300" spellcheck="false"></label>
+      <label>Port (web only) <input name="port" type="number" min="1024" max="65535" value="{{if .Port}}{{.Port}}{{end}}"></label>
+      {{end}}
+      <label>Icon (PNG or JPEG, up to 256 KB; leave empty to keep {{if .Icon}}the current one{{else}}none{{end}}) <input type="file" name="icon" accept="image/png,image/jpeg"></label>
+      <button type="submit">Save</button>
+    </form>
+    <div class="actions-row">
+      {{if hasPrefix .Icon "/template-icons/"}}<form method="post" action="/sites/{{$site}}/templates/{{.Name}}/icon/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}"><button type="submit" class="secondary">Remove icon</button></form>{{end}}
+      {{if eq .Source "console"}}<form method="post" action="/sites/{{$site}}/templates/{{.Name}}/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}"><button type="submit" class="danger">Delete</button></form>{{end}}
+    </div>
+    {{if eq .Source "console"}}<p class="hint">Last changed {{ago .UpdatedAt}} by {{.UpdatedBy}}. Deleting keeps sessions already running.</p>{{end}}
+  </details>
+  {{end}}
+  {{else}}<p class="empty">This site hosts nothing yet: list templates in its chart values{{if $kinds}}, or add one below{{end}}.</p>{{end}}
 </section>
 
 <section>
-  <h2>Suggest a change to the catalog</h2>
-  <p class="hint">The pool operators own the catalog: they choose exactly which image each template runs. Suggest a new template, or a new image, title or description for one of the pool's own, and an operator merges or declines it, like a pull request. Nothing changes until it's merged. Official templates come with each hub release.</p>
-  {{$site := .Site.Name}}
-  <details class="template-card">
-    <summary><strong>Suggest a change</strong></summary>
-    <form method="post" action="/sites/{{$site}}/template-suggestions" class="stack">
-      <input type="hidden" name="csrf" value="{{$csrf}}">
-      <label>Template
-        <select name="template"><option value="">A new template (name below)</option>{{range .Templates}}{{if not .Official}}<option value="{{.Name}}">{{.Title}} ({{.Name}})</option>{{end}}{{end}}</select>
-      </label>
-      <label>Name of a new template <input name="name" pattern="[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?" placeholder="pytorch-notebook" autocomplete="off"></label>
-      <label>Title <input name="title" required maxlength="80"></label>
-      <label>Description (optional) <input name="description" maxlength="500"></label>
-      <label>Kind <select name="kind" required>{{range .Kinds}}<option>{{.}}</option>{{end}}</select></label>
-      <label>Image, pinned by digest <input name="image" required maxlength="300" spellcheck="false" placeholder="quay.io/jupyter/pytorch-notebook:2026-11-03@sha256:…"></label>
-      <label>Why (for the operators; optional) <input name="note" maxlength="1000"></label>
-      <button type="submit">Send suggestion</button>
-    </form>
-  </details>
-  {{with .Suggestions}}
-  <table>
-    <tr><th>Suggested</th><th>Template</th><th>Image</th><th>State</th></tr>
-    {{range .}}
-    <tr>
-      <td>{{ago .CreatedAt}} by {{.ByName}}</td>
-      <td><strong>{{.Template.Title}}</strong> <span class="hint">{{.Template.Name}} · {{.Template.Kind}}{{if not .Current}} · new{{end}}</span>{{with .Note}}<br><span class="hint">{{.}}</span>{{end}}</td>
-      <td><code class="fp hint">{{.Template.Image}}</code></td>
-      <td><span class="state {{if eq .State "merged"}}active{{else if eq .State "pending"}}pending{{else}}suspended{{end}}">{{.State}}</span>{{if .DecidedAt}} <span class="hint">by {{.DecidedBy}}{{with .DecisionMsg}}: {{.}}{{end}}</span>{{end}}</td>
-    </tr>
-    {{end}}
-  </table>
-  {{end}}
+  <h2>Add a template</h2>
+  {{if .ConsoleKinds}}
+  <p class="hint">Anything this site's agent can run: {{join .ConsoleKinds ", "}}. A <code>web</code> template runs any image that serves HTTP on the port you give, as the person's own account with no privileges; the hub signs people in, so turn off the app's own login. Images may come from {{if has .Registries "*"}}any registry{{else}}{{join .Registries ", "}}{{end}}{{if .RequireDigest}}, pinned by digest{{end}} (<code>publicPool.sessions.allowedRegistries</code> in the site's chart).</p>
+  <form method="post" action="/sites/{{$site}}/templates" class="stack" enctype="multipart/form-data">
+    <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}">
+    <label>Name <input name="template" required pattern="[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?" placeholder="steam-desktop" autocomplete="off"></label>
+    <label>Title <input name="title" required maxlength="80"></label>
+    <label>Description (optional) <input name="description" maxlength="500"></label>
+    <label>Kind <select name="kind" required>{{range .ConsoleKinds}}<option>{{.}}</option>{{end}}</select></label>
+    <label>Image <input name="image" required maxlength="300" spellcheck="false" placeholder="ghcr.io/you/your-app:1.2.3"></label>
+    <label>Port (web only: where the image serves HTTP) <input name="port" type="number" min="1024" max="65535" placeholder="8080"></label>
+    <label>Path (web only) <select name="strip_prefix"><option value="1">The app serves at / (the hub strips /s/&lt;session&gt;/)</option><option value="0">The app serves under the session's path itself</option></select></label>
+    <label>Icon (optional: PNG or JPEG, up to 256 KB) <input type="file" name="icon" accept="image/png,image/jpeg"></label>
+    <button type="submit">Add</button>
+  </form>
+  {{else}}<p class="empty">This site takes templates from its chart values only (<code>publicPool.sessions.console.enabled</code> is off, or it allows no kinds).</p>{{end}}
 </section>
 
 <section>

@@ -3,7 +3,7 @@
 
 // Package imageref checks container image references: pinned (a tag or a
 // digest, never "latest") and from an allowed registry. Used by the hub's
-// template catalog and by site agents before they run a template (ADR-0019).
+// site templates (ADR-0034) and by site agents before they run one.
 package imageref
 
 import (
@@ -116,10 +116,13 @@ func (p Pins) For(image string) (string, bool) {
 
 // RegistryAllowed: allowed lists registries ("quay.io"), path prefixes
 // ("ghcr.io/my-org") or repositories ("docker.io/codercom/code-server").
-// An entry matches at a path boundary only. Empty allows nothing (ADR-0026).
-// Images that name no registry are Docker Hub's: "codercom/code-server"
-// matches "docker.io/codercom/code-server".
+// An entry matches at a path boundary only. Empty allows nothing (ADR-0026);
+// "*" allows any registry (ADR-0034). Images that name no registry are
+// Docker Hub's: "codercom/code-server" matches "docker.io/codercom/code-server".
 func RegistryAllowed(image string, allowed []string) bool {
+	if AnyRegistry(allowed) {
+		return true
+	}
 	reg := Registry(image)
 	img := strings.ToLower(image)
 	if reg == "docker.io" && !strings.HasPrefix(img, "docker.io/") {
@@ -136,6 +139,16 @@ func RegistryAllowed(image string, allowed []string) bool {
 	for _, a := range allowed {
 		a = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(a)), "/")
 		if a != "" && (reg == a || repo == a || strings.HasPrefix(repo, a+"/")) {
+			return true
+		}
+	}
+	return false
+}
+
+// AnyRegistry: the list allows images from any registry ("*").
+func AnyRegistry(allowed []string) bool {
+	for _, a := range allowed {
+		if strings.TrimSpace(a) == "*" {
 			return true
 		}
 	}

@@ -1,0 +1,23 @@
+#!/bin/bash
+# Starts the desktop: Xvnc on localhost, XFCE in it, websockify + noVNC on
+# $PP_DESKTOP_PORT. Exits when any of them does, so the session ends too.
+set -euo pipefail
+: "${HOME:=/tmp/home}"
+export HOME
+mkdir -p "$HOME"
+export XDG_RUNTIME_DIR="/tmp/xdg-$(id -u)"
+mkdir -p -m 0700 "$XDG_RUNTIME_DIR"
+export DISPLAY=:1
+# PID 1 ignores SIGTERM unless trapped: stop everything when the pod stops.
+trap 'kill 0' TERM INT
+
+# Only localhost can reach the VNC port; websockify is the one way in.
+Xvnc :1 -localhost -rfbport 5901 -SecurityTypes None -AlwaysShared \
+  -geometry "${PP_GEOMETRY}" -depth 24 -nolisten tcp &
+for _ in $(seq 50); do [ -S /tmp/.X11-unix/X1 ] && break; sleep 0.1; done
+
+dbus-launch --exit-with-session startxfce4 >"$XDG_RUNTIME_DIR/xfce.log" 2>&1 &
+
+websockify --web /usr/share/novnc "0.0.0.0:${PP_DESKTOP_PORT}" localhost:5901 &
+
+wait -n

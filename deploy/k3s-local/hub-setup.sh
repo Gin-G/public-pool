@@ -34,12 +34,14 @@ step "1. registry and images"
 kubectl apply -f "${HERE}/registry.yaml" >/dev/null
 kubectl -n rp-dev-registry rollout status deploy/registry --timeout=120s >/dev/null
 if [[ "${SKIP_BUILD:-}" != 1 ]]; then
-  for c in hub agent services; do
+  for c in hub agent services desktop; do
     echo "  building public-pool-${c}"
     dockerfile="${REPO_ROOT}/cmd/public-pool-${c}/Dockerfile"
+    context="${REPO_ROOT}"
     [[ "${c}" == services ]] && dockerfile="${REPO_ROOT}/product/Dockerfile"
+    [[ "${c}" == desktop ]] && context="${REPO_ROOT}/product/images/desktop" && dockerfile="${context}/Dockerfile"
     docker build -q -f "${dockerfile}" --build-arg VERSION="0.1.0-dev+$(git -C "${REPO_ROOT}" rev-parse --short HEAD)" \
-      -t "localhost:5000/public-pool-${c}:dev" "${REPO_ROOT}" >/dev/null 2>&1
+      -t "localhost:5000/public-pool-${c}:dev" "${context}" >/dev/null 2>&1
     docker push -q --tls-verify=false "localhost:5000/public-pool-${c}:dev" >/dev/null
   done
 fi
