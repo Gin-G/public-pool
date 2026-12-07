@@ -1,8 +1,8 @@
 # Public Pool
 
 **Public Pool gives researchers one central place to launch a terminal or a
-UI (VS Code / code-server, JupyterLab, RStudio) running right next to large
-datasets that would be painful to move.** Independent institutions install it
+UI (VS Code, a Linux desktop, a terminal, or any web app a site hosts)
+running right next to large datasets that would be painful to move.** Independent institutions install it
 on Kubernetes clusters they already run; their site agents connect
 **outbound only** to a central hub, where researchers sign in once.
 
@@ -13,8 +13,9 @@ CRDs, APIs, design docs and ADRs) lives in
 [Gin-G/public-pool-src](https://github.com/Gin-G/public-pool-src).
 
 > **Status: Phase 1, working code.** The hub (console, enrollment, work
-> orders, tunnel, limits), the site agent, and JupyterLab, terminal and
-> code-server sessions run today on k3s, kind and Codespaces. Datasets,
+> orders, tunnel, limits), the site agent, and terminal, code-server and
+> desktop sessions run today on k3s, kind and Codespaces. Each site decides
+> what it hosts. Datasets,
 > environment profiles and the CILogon integration are next. Anything marked **(design)**
 > in these docs is not built yet.
 

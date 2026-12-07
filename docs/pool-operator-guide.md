@@ -2,9 +2,9 @@
 
 > Status: **Phase 0 draft.** Describes intended behavior.
 
-You run the hub: the portal, the public API, enrollment, and the catalog. You
-decide which sites are in the pool. Sites decide everything about their own
-clusters.
+You run the hub: the portal, the public API and enrollment. You decide which
+sites are in the pool. Sites decide everything about their own clusters,
+including what they host.
 
 ## Install the hub
 
@@ -122,7 +122,7 @@ operations: `public-pool invite create --site NAME --for EMAIL`,
 |---|---|
 | Let someone launch | Operator console → People → **Add someone**, ticking the sites they may launch at; later, **Manage access** sets their role at each site (no access, site user, site admin) |
 | Make someone an operator or site admin | People → **Manage access** (any number of each) |
-| Decide what sessions run | Operator console → **Templates**. You own the catalog: each template is a kind the agents run plus **one image pinned by digest** (`registry/repository:tag@sha256:…`; a tag alone is refused, since a registry can move it). Official templates come with each hub release (on or off only). Site admins **suggest** changes from their site's Apps tab; you see each one with what would change under **Suggested changes**, then **Merge** (saved as if you'd made it; a new template starts off) or **Decline**, with a note ([ADR-0028](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0028-foundation-hardening.md) §1) |
+| See and moderate what sites host | Operator console → **Templates & bans**. Each site owns its templates ([ADR-0034](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0034-sites-own-templates.md)): those in its chart values, and any its admins add on its Apps tab. You can't add or change them. You can **ban** one site's template, or an image repository at one site or every site, with a reason the site's admins see; a banned template isn't listed and the hub won't launch it (sessions already running keep running). **Lift** a ban to undo it. Bans are audited as alerts. |
 | Set how long sessions may sit idle and run | Operator console → **Limits** → Session timeouts: the pool's default (until you set one, `engine.hub.sessionTimeouts`: 2h idle, 7d in all). Every site inherits it unless its admins set their own on the site's Limits tab; a site's chart may cap both. Each site's agent enforces them ([ADR-0033](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0033-session-timeouts.md)) |
 | See site health | Operator console → Pool (a tile per site with health and CPU, memory, GPU and session gauges; click one for its page). **(design)** `public-pool site list` |
 | Warn people, cordon or drain a site | The site's page → **Maintenance**: a window with a message, a start (now or later), an end, and notice / cordon / drain ([ADR-0024](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0024-site-lifecycle-and-maintenance.md)). Its admins can't end a window you set |

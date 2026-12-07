@@ -55,6 +55,8 @@ images:
   portal:     { repository: ghcr.io/gin-g/public-pool-portal,     tag: "", digest: "", pullPolicy: IfNotPresent }
   # -- Site agent (Go). Also used for preflight test pods (`public-pool-agent preflight`).
   agent:      { repository: ghcr.io/gin-g/public-pool-agent,      tag: "", digest: "", pullPolicy: IfNotPresent }
+  # -- The Public Pool desktop (XFCE + noVNC), for `desktop` templates that name no image (ADR-0034).
+  desktop:    { repository: ghcr.io/gin-g/public-pool-desktop,   tag: "", digest: "", pullPolicy: IfNotPresent }
   # -- Session auth proxy sidecar (Go).
   authProxy:  { repository: ghcr.io/gin-g/public-pool-auth-proxy, tag: "", digest: "", pullPolicy: IfNotPresent }
   # -- OpenBao, for openbao.mode=bundled (ADR-0023). Pinned by digest (multi-arch index); bump tag and digest together.
@@ -161,8 +163,6 @@ engine:
     caBundleRef: { name: "", key: "ca.crt" }
     # -- OIDC `sub` values granted pool-operator when the hub starts with no operators. May start empty: sign in, copy your subject from My sites, set it here, and helm upgrade. Ignored once any operator exists.
     bootstrapOperators: []
-    # -- Extra templates to add to the catalog once, the first time the hub starts (ADR-0019); after that operators manage them in the console (Operator console → Templates). The official templates (JupyterLab, VS Code, Terminal, RStudio) come with each hub release and need nothing here. A template is a kind sites' agents run (jupyterlab, terminal, codeServer, rstudio) plus one image pinned by digest (ADR-0028). Sites offer the templates whose kind and image registry their own config allows.
-    templates: []
     # -- Site considered gone after this long without contact (sessions marked lost, site hidden from placement).
     siteLostAfter: 10m
     resources: {}
@@ -453,22 +453,44 @@ publicPool:
   #     #                                    # Creates a cluster-scoped PV: listing a hostPath dataset is the opt-in.
 
   sessions:
-    # -- Kinds of session this site's cluster runs (ADR-0016): jupyterlab, terminal, codeServer, rstudio (images built like the official RStudio Server template image). Which templates (images) of those kinds are offered comes from the hub's catalog, chosen per site by its admins in the hub console (ADR-0019); sizes come from engine.site.capacity.flavors.
-    interfaces: [jupyterlab, terminal, codeServer, rstudio]
-    # -- Registries, path prefixes (ghcr.io/my-org) or repositories (docker.io/codercom/code-server) that template images may come from at this site, matched at a path boundary. The agent refuses any other image, and (with requireDigest) any image not pinned by digest, whatever the hub sends: the site's last word (ADR-0019). Empty allows nothing (ADR-0026). The default is the official templates' repositories; ghcr.io/gin-g holds the Public Pool images and the official RStudio image. Add your pool's own templates' repositories here.
-    allowedRegistries: [quay.io/jupyter, docker.io/codercom/code-server, docker.io/tsl0922/ttyd, ghcr.io/gin-g]
-    # -- Run only images pinned by digest (@sha256:...), not by a tag alone, which the registry could change (ADR-0026). On by default (ADR-0028): the hub's templates are all pinned by digest. The admission fence enforces it too.
-    requireDigest: true
-    # -- The image versions this site runs, one per repository, each pinned by digest and from allowedRegistries, e.g. `[quay.io/jupyter/scipy-notebook:2026-11-30@sha256:…]` (ADR-0032). A template image from a pinned repository runs as the pin, whatever version the hub's template names; the hub's console highlights where they differ. The admission fence enforces it too.
+    # -- Kinds of session this site's agent runs (ADR-0016, ADR-0034): `codeServer` (VS Code in the browser), `terminal` (a web shell, ttyd), `desktop` (a Linux desktop in the browser, noVNC), `jupyterlab`, and `web` (any image that serves HTTP on the port its template names). Templates of other kinds don't run here.
+    interfaces: [codeServer, terminal, desktop, jupyterlab, web]
+    # -- What this site hosts (ADR-0034): its own templates, trusted as written. Each is `{ name, kind, image, title, description }`; a `web` template also names its `port` (1024-65535) and whether the hub strips the session's path prefix (`stripPrefix`, default true). An empty `image` on a `desktop` template runs the Public Pool desktop image of this release (images.desktop). Replace or extend the list as you like; the hub shows what you list here, and its operators can only hide a template pool-wide (a ban). Sizes come from engine.site.capacity.flavors.
+    templates:
+      - name: code-server
+        kind: codeServer
+        title: VS Code
+        description: VS Code in the browser (code-server)
+        image: docker.io/codercom/code-server:4.145.2@sha256:09565f9e07f5624554e295e8bab0e2fec4a7c533eb3cff459ed6596a4d3d7c1c
+      - name: terminal
+        kind: terminal
+        title: Terminal
+        description: A bash shell in the browser
+        image: docker.io/tsl0922/ttyd:1.7.8@sha256:07b31849387b0824f3e6fbf7932ea9923a64fb10335a1451e205d42433666d07
+      - name: desktop
+        kind: desktop
+        title: Desktop
+        description: A Linux desktop (XFCE, Firefox) in the browser
+        image: ""
+    console:
+      # -- Let this site's admins add templates in the hub console as well (ADR-0034). The agent runs them only within the limits below (kinds, allowedRegistries, requireDigest, imagePins), whatever the hub sends. Off: only the templates listed above run here.
+      enabled: true
+      # -- Kinds console templates may use. Empty: any kind in interfaces.
+      kinds: []
+    # -- Registries, path prefixes (ghcr.io/my-org) or repositories (docker.io/codercom/code-server) that console templates' images may come from, matched at a path boundary; `*` allows any (ADR-0034). The templates listed above run whatever registry they name. Empty allows no console template. The admission fence enforces it too.
+    allowedRegistries: ["*"]
+    # -- Console templates must name images pinned by digest (@sha256:...), not a tag alone, which the registry could change (ADR-0026). The admission fence enforces it too.
+    requireDigest: false
+    # -- The image versions this site runs, one per repository, each pinned by digest, e.g. `[quay.io/jupyter/scipy-notebook:2026-11-30@sha256:…]` (ADR-0032). A template image from a pinned repository runs as the pin, whatever version the template names. The admission fence enforces it too.
     imagePins: []
-    # -- Run only images from repositories in imagePins: the hub can then choose nothing this site didn't, even if it's compromised. Templates from other repositories aren't offered here.
+    # -- Run only images from repositories in imagePins. Templates from other repositories aren't offered here.
     pinnedOnly: false
     # -- This site's cap on how long a session may sit idle (ADR-0033): its agent stops sessions idle longer, whatever the hub says. Empty: no cap here; the hub's setting for this site applies (the pool's default unless the site's admins set their own in the console).
     idleTimeout: ""
     # -- This site's cap on how long a session may run in all (wall time, ADR-0033): enforced by Kubernetes itself (the pod's activeDeadlineSeconds) and by the admission fence. Empty: no cap here; the hub's setting applies.
     maxLifetime: ""
     homeMount:
-      # -- Mount the user's site home directory. Off by default (many HPC sites restrict it via policy).
+      # -- Mount the user's site home directory. Off by default (many sites restrict it via policy).
       enabled: false
       type: nfs
       nfs: { server: "", pathTemplate: "/home/{{ .username }}" }

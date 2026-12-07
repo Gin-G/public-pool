@@ -84,7 +84,7 @@ publicPool:
         readOnly: true
         hostPath: { path: /srv/data/era5-sample }
   sessions:
-    interfaces: [terminal, codeServer]
+    interfaces: [terminal, codeServer, desktop]
     idleTimeout: 2h
     maxLifetime: 24h
 

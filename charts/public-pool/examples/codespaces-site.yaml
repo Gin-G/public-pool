@@ -53,7 +53,7 @@ publicPool:
         readOnly: true
         hostPath: { path: /data/public-pool-sample }
   sessions:
-    interfaces: [terminal, codeServer]
+    interfaces: [terminal, codeServer, desktop]
     idleTimeout: 1h
     maxLifetime: 4h
 

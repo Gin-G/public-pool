@@ -129,25 +129,64 @@ See [threat model T-1](https://github.com/Gin-G/public-pool-src/blob/main/docs/s
 
 ## Session templates
 
-Your site decides what researchers can run (ADR-0016, ADR-0019). Templates
-(a kind plus one image, pinned by digest) come from the hub's catalog, which
-the pool operators own; you choose which of them your site offers, on your
-site's **Apps & sizes** tab in the hub console. To get a new template or a
-new image, **suggest** it there: an operator merges or declines it, and
-nothing changes until then ([ADR-0028](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0028-foundation-hardening.md) §1).
-Your values file has the last word:
+Your site decides what it hosts ([ADR-0034](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0034-sites-own-templates.md)).
+A template is a kind your agent runs plus an image. Two places define them:
 
-- `publicPool.sessions.interfaces`: which kinds your agent runs, from
-  `jupyterlab`, `terminal` (a web shell, ttyd), `codeServer` and `rstudio`.
-- `publicPool.sessions.allowedRegistries`: the registries, path prefixes or
-  repositories template images may come from. The default is the official
-  templates' repositories only; **an empty list allows nothing** (ADR-0026).
-  Add your pool's own templates' repositories. The agent refuses any other
-  image, and so does the admission fence on your cluster.
-- `publicPool.sessions.requireDigest` (default `true`): run only images
-  pinned by digest. The hub's templates all are.
-- `engine.site.capacity.flavors`: the sizes (CPU, memory, scratch), and
-  `maxSessionsPerUser`.
+- **Your values** (`publicPool.sessions.templates`): run exactly as you
+  wrote them, from any registry, by tag or digest. The chart's default list
+  is VS Code (code-server), Terminal (ttyd) and Desktop (the Public Pool
+  desktop: XFCE and Firefox in the browser through noVNC). Replace or extend
+  it, for example:
+
+  ```yaml
+  publicPool:
+    sessions:
+      templates:
+        - { name: desktop, kind: desktop, title: Desktop, image: "" }   # "" = this release's desktop
+        - { name: notebooks, kind: jupyterlab, title: JupyterLab,
+            image: "quay.io/jupyter/scipy-notebook:2026-11-30" }
+        - { name: arcade, kind: web, title: Arcade, port: 8000,
+            image: "ghcr.io/you/arcade:2" }
+  ```
+
+- **The hub console**, on your site's **Apps & sizes** tab, if your values
+  allow it (`publicPool.sessions.console.enabled`, on by default): add,
+  edit and delete templates without a `helm upgrade`. Your agent runs them
+  only within your values:
+  - `console.kinds`: which kinds (empty: any your agent runs);
+  - `allowedRegistries`: where their images may come from (`*`, the
+    default, for any; an empty list allows none);
+  - `requireDigest` (default off): images must be pinned by digest.
+
+  The hub runs as a separate party: if it were compromised, it could add a
+  console template here within those limits (see
+  [threat model T-1](https://github.com/Gin-G/public-pool-src/blob/main/docs/security/threat-model.md)).
+  To let the hub choose nothing, turn `console.enabled` off.
+
+Kinds (`publicPool.sessions.interfaces`, all on by default):
+
+| Kind | Runs | Port |
+|---|---|---|
+| `codeServer` | code-server with its own login off | 8080 |
+| `terminal` | ttyd with bash | 7681 |
+| `desktop` | the image's entrypoint; the Public Pool desktop serves noVNC | 6080 |
+| `jupyterlab` | JupyterLab with its token off | 8888 |
+| `web` | the image's entrypoint, any HTTP app | the template's `port` (1024-65535) |
+
+Every session runs as the person's mapped account with no privileges, so an
+image must work as an arbitrary non-root uid, and any login of its own
+should be off: the hub signs people in, and only your agent can reach the
+pod. On the Apps tab you also turn any template off at your site, choose its
+sizes and upload its icon. Pool operators can't change your templates; they
+can **ban** one from the pool (you see the reason on the Apps tab), and
+your cluster may still run it outside the pool.
+
+Your values also set:
+
+- `publicPool.sessions.imagePins` and `pinnedOnly`: the versions you run
+  ([ADR-0032](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0032-site-image-pins.md)).
+- `engine.site.capacity.flavors`: the sizes (CPU, memory, scratch, GPUs),
+  and `maxSessionsPerUser`.
 - Your identity map decides who can run here, and as which account: someone
   who isn't in it can't launch at your site.
 

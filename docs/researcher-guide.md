@@ -2,9 +2,10 @@
 
 > Status: **Phase 0 draft.** Describes intended behavior.
 
-Public Pool lets you open a terminal, VS Code (code-server), and later
-JupyterLab or a Linux desktop, **right next to large datasets**, at whichever
-participating site hosts them. You don't need to copy the data anywhere.
+Public Pool lets you open a terminal, VS Code (code-server), a Linux desktop
+in your browser, or whatever else a site hosts, **right next to large
+datasets**, at whichever participating site hosts them. Each site decides
+what it offers, so two sites' apps of the same name may differ. You don't need to copy the data anywhere.
 
 ## First time
 
@@ -21,8 +22,8 @@ participating site hosts them. You don't need to copy the data anywhere.
 
 1. **Search** for a dataset (design), or open **Launch**. At the top are
    **Quick launch** (the setups you starred, one click each; hidden until you
-   star one) and **Apps** (JupyterLab, VS Code, RStudio, the terminal, ... as
-   tiles). Below them, each site you may use is a tile with gauges for how
+   star one) and **Apps** (VS Code, the terminal, a desktop, and whatever else
+   the sites host, as tiles). Below them, each site you may use is a tile with gauges for how
    busy it is. Sessions that are starting or running are at the very top,
    with **Open** and **Stop**; the full session history (stopped and failed
    ones too) is at the bottom.

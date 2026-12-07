@@ -50,6 +50,10 @@ pinned by digest. So:
   changes only with the hub code, and `deploy/k3s-local/dns-fence.sh` there
   must pass.
 - **Session pods stay Pod Security `restricted`.**
+- **Sites own their templates** (ADR-0034): `publicPool.sessions.templates`
+  run as written; console templates only within `console`,
+  `allowedRegistries` and `requireDigest`. Docs never describe the hub
+  choosing what a site runs; operators can only ban.
 - **Pins are exact.** Actions by commit SHA; third-party images in
   `values.yaml` (OpenBao, Postgres, the preflight test image) by digest;
   never `latest`. `.github/scripts/check-pins.py` checks it.

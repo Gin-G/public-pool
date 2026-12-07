@@ -89,7 +89,8 @@ caches them for 15s:
 | `people_signed_in` | gauge | `window` (1h, 24h, 7d) | People who signed in within the window. |
 | `people_online` | gauge | | People who used the console or the launch pages in the last 15 minutes. |
 | `console_sessions` | gauge | | Unexpired sign-ins. |
-| `templates` | gauge | `enabled` | Templates in the catalog. |
+| `templates` | gauge | `source` | Templates active sites host (ADR-0034): `site` (in their chart values) or `console` (added by their admins in the hub). |
+| `template_bans` | gauge | | Templates and image repositories the pool's operators banned. |
 | `db_connections` | gauge | `state` | The hub's Postgres pool, by state: acquired, idle, constructing. These five `db_*` metrics come from the pool itself, not from queries. |
 | `db_max_connections` | gauge | | |
 | `db_acquires_total`, `db_empty_acquires_total`, `db_canceled_acquires_total` | counter | | Connection acquires. An empty acquire had to wait. |

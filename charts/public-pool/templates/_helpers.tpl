@@ -96,6 +96,22 @@ Usage: {{ include "public-pool.image" (dict "img" .Values.images.agent "root" $)
 {{- end -}}
 {{- end -}}
 
+{{- /*
+The site's own templates (ADR-0034), as JSON: a `desktop` template with no
+image runs this release's desktop image (images.desktop).
+*/ -}}
+{{- define "public-pool.siteTemplates" -}}
+{{- $out := list -}}
+{{- range .Values.publicPool.sessions.templates | default list -}}
+{{- $t := deepCopy . -}}
+{{- if and (eq (toString $t.kind) "desktop") (empty $t.image) -}}
+{{- $_ := set $t "image" (include "public-pool.image" (dict "root" $ "img" $.Values.images.desktop)) -}}
+{{- end -}}
+{{- $out = append $out $t -}}
+{{- end -}}
+{{- toJson $out -}}
+{{- end -}}
+
 {{- define "public-pool.imagePullSecrets" -}}
 {{- with .Values.global.imagePullSecrets }}
 imagePullSecrets:

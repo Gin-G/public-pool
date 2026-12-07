@@ -1,9 +1,10 @@
 # Sessions
 
 > Status: **First slice implemented** ([ADR-0016](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0016-first-session-slice.md)):
-> templates from the hub's catalog, chosen per site
-> ([ADR-0019](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0019-template-catalog.md)), of the kinds JupyterLab, web
-> terminal (ttyd), and code-server;
+> each site's own templates
+> ([ADR-0034](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0034-sites-own-templates.md)), of the kinds code-server, web
+> terminal (ttyd), desktop (XFCE through noVNC), JupyterLab, and `web` (any
+> HTTP app);
 > launch, open, and stop from the hub's **Launch** page (`/app`); sessions
 > reached through the hub tunnel at `pool-sessions-<site>.<baseDomain>/s/<route>/`
 > ([ADR-0018](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0018-session-paths.md), [ADR-0029](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0029-sessions-host-per-site.md)), opened only for the owner's hub
@@ -84,8 +85,10 @@ approved, by the operator or by the hub through ExternalDNS
 `*.<domain>` to the hub (no wildcard DNS).
 
 Interfaces either serve under their prefix (JupyterLab `base_url`, ttyd
-`-b`) or ask the hub to strip it (code-server, which uses relative URLs);
-the site reports which with `stripPrefix` when the session is running.
+`-b`) or ask the hub to strip it (code-server and the desktop, which use
+relative URLs; a `web` template says which with its `stripPrefix`); the site
+reports which with `stripPrefix` when the session is running. The desktop's
+noVNC page finds its WebSocket under the session's path.
 
 Whatever a session sends stays inside its own path (ADR-0026 §2). The hub
 drops `Service-Worker-Allowed`, so a session's service worker can only control
