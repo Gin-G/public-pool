@@ -9,9 +9,9 @@ import (
 	"net/url"
 	"regexp"
 
-	"github.com/Gin-G/public-pool-src/engine/hub/store"
-	"github.com/Gin-G/public-pool-src/engine/hub/tunnel"
-	"github.com/Gin-G/public-pool-src/engine/hub/workorders"
+	"github.com/Gin-G/public-pool/engine/hub/store"
+	"github.com/Gin-G/public-pool/engine/hub/tunnel"
+	"github.com/Gin-G/public-pool/engine/hub/workorders"
 )
 
 // statePattern is the session proxy's state: 32 random bytes, base64url.
@@ -66,7 +66,7 @@ func (c *Console) authorizeSession(w http.ResponseWriter, r *http.Request, s *Se
 		c.internal(w, "authorizeSession", err)
 		return
 	}
-	http.Redirect(w, r, c.cfg.SessionHosts.URL(rt.Site, route)+"_rp/auth?"+url.Values{"code": {code}, "state": {state}}.Encode(), http.StatusSeeOther)
+	http.Redirect(w, r, c.cfg.SessionHosts.URL(rt.Site, route)+"_pp/auth?"+url.Values{"code": {code}, "state": {state}}.Encode(), http.StatusSeeOther)
 }
 
 // sessionAuthorizePath is tunnel.AuthorizePath; kept in one place.

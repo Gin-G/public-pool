@@ -5,7 +5,7 @@
 - **Deciders:** project lead
 - **Related:** ADR-0016, ADR-0018, ADR-0019, ADR-0023,
   [threat model](../security/threat-model.md) T-4a, T-5, T-8, T-12,
-  [preflight](https://github.com/Gin-G/public-pool/blob/main/docs/preflight.md)
+  [preflight](../preflight.md)
 
 ## Context
 

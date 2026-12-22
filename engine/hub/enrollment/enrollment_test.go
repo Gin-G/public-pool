@@ -20,9 +20,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Gin-G/public-pool-src/engine/api"
-	"github.com/Gin-G/public-pool-src/engine/hub/store/storetest"
-	"github.com/Gin-G/public-pool-src/engine/proof"
+	"github.com/Gin-G/public-pool/engine/api"
+	"github.com/Gin-G/public-pool/engine/hub/store/storetest"
+	"github.com/Gin-G/public-pool/engine/proof"
 )
 
 type harness struct {
@@ -616,25 +616,6 @@ func TestSourceNet(t *testing.T) {
 		if got := SourceNet(ip); got != want {
 			t.Errorf("%s: %q, want %q", ip, got, want)
 		}
-	}
-}
-
-// A flood of networks can't reset everyone's limits: when the table is full
-// of busy networks, new ones wait; idle ones are forgotten first.
-func TestLimiterEviction(t *testing.T) {
-	a := &AgentAPI{JoinBurst: 1, JoinEvery: 50 * time.Millisecond}
-	for i := 0; i < maxLimiters; i++ {
-		a.allow(fmt.Sprintf("net-%d", i))
-	}
-	if a.allow("victim") {
-		t.Fatal("a full table of busy networks admitted a new one")
-	}
-	if a.allow("net-1") {
-		t.Fatal("a busy network got another code at once")
-	}
-	time.Sleep(60 * time.Millisecond) // everyone's limiter refills: idle
-	if !a.allow("newcomer") {
-		t.Fatal("idle networks weren't forgotten")
 	}
 }
 

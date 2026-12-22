@@ -90,7 +90,7 @@ func checkStorageProvision() Check {
 				return Fail("ScratchNamespaceFailed", "%v", err)
 			}
 			pvc := &corev1.PersistentVolumeClaim{
-				ObjectMeta: metav1.ObjectMeta{Name: "rp-preflight-storage", Labels: map[string]string{LabelRole: RolePreflight}},
+				ObjectMeta: metav1.ObjectMeta{Name: "pp-preflight-storage", Labels: map[string]string{LabelRole: RolePreflight}},
 				Spec: corev1.PersistentVolumeClaimSpec{
 					StorageClassName: &class,
 					AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
@@ -100,7 +100,7 @@ func checkStorageProvision() Check {
 			if _, err := env.Kube.CoreV1().PersistentVolumeClaims(ns).Create(ctx, pvc, metav1.CreateOptions{}); err != nil {
 				return Fail("PVCRejected", "create test PVC: %v", err)
 			}
-			pod := env.testPod("rp-preflight-storage", nil, "sh", "-c",
+			pod := env.testPod("pp-preflight-storage", nil, "sh", "-c",
 				"echo public-pool-preflight > /data/probe && grep -q public-pool-preflight /data/probe")
 			pod.Spec.Volumes = []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{
 				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: pvc.Name}}}}

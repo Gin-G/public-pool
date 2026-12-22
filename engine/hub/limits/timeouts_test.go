@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Gin-G/public-pool-src/engine/hub/limits"
-	"github.com/Gin-G/public-pool-src/engine/hub/store/storetest"
+	"github.com/Gin-G/public-pool/engine/hub/limits"
+	"github.com/Gin-G/public-pool/engine/hub/store/storetest"
 )
 
 // ADR-0033: a site's own timeouts, else the pool's, else the hub chart's;

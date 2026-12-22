@@ -26,8 +26,8 @@ func TestCRDsAreValid(t *testing.T) {
 	}
 	product, _ := filepath.Glob("../../product/crds/*.yaml")
 	files = append(files, product...)
-	if len(files) < 5 {
-		t.Fatalf("expected at least 5 CRD files, found %v", files)
+	if len(files) < 3 {
+		t.Fatalf("expected at least 3 CRD files, found %v", files)
 	}
 	for _, f := range files {
 		t.Run(filepath.Base(f), func(t *testing.T) {

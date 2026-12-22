@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Gin-G/public-pool-src/engine/api"
-	"github.com/Gin-G/public-pool-src/engine/hub/limits"
-	"github.com/Gin-G/public-pool-src/engine/hub/workorders"
-	"github.com/Gin-G/public-pool-src/engine/keys"
+	"github.com/Gin-G/public-pool/engine/api"
+	"github.com/Gin-G/public-pool/engine/hub/limits"
+	"github.com/Gin-G/public-pool/engine/hub/workorders"
+	"github.com/Gin-G/public-pool/engine/keys"
 )
 
 // ADR-0031: a site reports the hub keys announced to it; one this hub's key

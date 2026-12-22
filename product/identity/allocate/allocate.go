@@ -11,11 +11,11 @@
 //	next:      the next uid to hand out. It only grows: a uid is never reused,
 //	           even if an entry is deleted by hand.
 //	s-<hash>:  a subject's uid, and username: "<uid>:<username>" (or just
-//	           "<uid>", meaning rp<uid>). <hash> is base32(sha256(sub))[:26],
+//	           "<uid>", meaning pp<uid>). <hash> is base32(sha256(sub))[:26],
 //	           so the ConfigMap holds no subjects and keys stay valid keys.
 //
 // The username comes from the person's email when the hub sends it
-// (jdoe@example.org → jdoe; jdoe2 if taken), else rp<uid>. Someone who got a
+// (jdoe@example.org → jdoe; jdoe2 if taken), else pp<uid>. Someone who got a
 // uid before the hub sent emails gets their readable name on their next
 // launch; their uid never changes.
 //
@@ -41,7 +41,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/Gin-G/public-pool-src/product/identity"
+	"github.com/Gin-G/public-pool/product/identity"
 )
 
 const (
@@ -110,7 +110,7 @@ func Key(sub string) string {
 }
 
 // Username is the default POSIX name for an allocated uid.
-func Username(uid int64) string { return "rp" + strconv.FormatInt(uid, 10) }
+func Username(uid int64) string { return "pp" + strconv.FormatInt(uid, 10) }
 
 // reserved names an allocated user must never take: they'd shadow system or
 // image accounts in the session's /etc/passwd.
@@ -233,7 +233,7 @@ func (p *Provider) allocate(ctx context.Context, key, base string) (int64, strin
 			if err != nil || uid < p.o.floor() || uid > maxUID {
 				return 0, "", fmt.Errorf("%w: ConfigMap %s has a bad uid %q for this person", identity.ErrInvalid, p.o.ConfigMap, v)
 			}
-			// Named rp<uid> before the hub sent emails: take the readable name
+			// Named pp<uid> before the hub sent emails: take the readable name
 			// now (the uid stays). Otherwise the name is settled.
 			if base == "" || name != Username(uid) {
 				p.seen(cm.ResourceVersion)

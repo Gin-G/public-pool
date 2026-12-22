@@ -1,0 +1,6 @@
+{{- /*
+Optional policy-engine resources for the chart's own namespaces (platform.policyEngine: kyverno | vap).
+
+(design) Renders nothing.
+TODO: allowed registries / digest pinning for session images; never cluster-wide unless opted in.
+*/ -}}

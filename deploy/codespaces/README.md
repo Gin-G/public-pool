@@ -4,9 +4,9 @@ Opening the repository in GitHub Codespaces (the default dev container,
 [`.devcontainer/devcontainer.json`](../../.devcontainer/devcontainer.json))
 gives you:
 
-- **k3s**, running as a k3d cluster named `rp` (kubectl context `k3d-rp`),
+- **k3s**, running as a k3d cluster named `pp` (kubectl context `k3d-pp`),
   started with the codespace (`start-k3s.sh`, every start). k3s enforces
-  NetworkPolicy, which preflight checks. Version: `RP_K3S_VERSION`
+  NetworkPolicy, which preflight checks. Version: `PP_K3S_VERSION`
   (`v1.35.8-k3s1`); k3d `v5.8.3`, checksum-verified (`install-k3d.sh`).
 - **Tools:** kubectl, helm, Go, Docker (docker-in-docker), Node, and
   **Claude Code**.
@@ -29,25 +29,24 @@ These sites:
   (`platform.ingress.mode: hubTunnel`, ADR-0003);
 - **come and go**. This exercises leave/rejoin, and how the hub treats a site
   that vanishes without leaving (Unreachable after 3 minutes; marking it
-  lost after `engine.hub.siteLostAfter` is design);
-- each publish a tiny sample dataset (hostPath on the k3s node).
+  lost after `engine.hub.siteLostAfter` is design).
 
-Values: [`charts/public-pool/examples/codespaces-site.yaml`](https://github.com/Gin-G/public-pool/blob/main/charts/public-pool/examples/codespaces-site.yaml).
-By default the site is the **released chart** from Harbor, at the version in
+Values: [`charts/public-pool/examples/codespaces-site.yaml`](../../charts/public-pool/examples/codespaces-site.yaml).
+By default the site is the **released chart** from ghcr.io, at the version in
 [`chart-version`](chart-version), which the release workflow updates with every
-release (`RP_CHART_VERSION` overrides it). Pulling needs no login. To test
-unreleased changes, `RP_CHART_SOURCE=checkout` installs the chart from this
+release (`PP_CHART_VERSION` overrides it). Pulling needs no login. To test
+unreleased changes, `PP_CHART_SOURCE=checkout` installs the chart from this
 checkout with the agent image built from it. Metrics are on (pod annotations
-for Prometheus; [docs/metrics.md](https://github.com/Gin-G/public-pool/blob/main/docs/metrics.md)).
+for Prometheus; [docs/metrics.md](../../docs/metrics.md)).
 
-1. Set Codespaces secrets: `RP_HUB_URL` (the hub's **agent** URL, e.g.
-   `https://pool-agents.example.org`), and optionally `RP_IDENTITY_MAP` (a
+1. Set Codespaces secrets: `PP_HUB_URL` (the hub's **agent** URL, e.g.
+   `https://pool-agents.example.org`), and optionally `PP_IDENTITY_MAP` (a
    StaticIdentityMap; without it, each person gets an automatic uid on their
    first launch). Nothing secret about joining goes into the codespace. For a
    codespace that already exists, run
-   `RP_HUB_URL=https://… bash deploy/codespaces/setup.sh` instead.
+   `PP_HUB_URL=https://… bash deploy/codespaces/setup.sh` instead.
 2. Create the codespace. `setup.sh` runs on create and installs the site,
-   named `codespace-<codespace name>`. Without `RP_HUB_URL` it only starts
+   named `codespace-<codespace name>`. Without `PP_HUB_URL` it only starts
    k3s; set the secret and run `bash deploy/codespaces/setup.sh` later.
 3. Get an invitation for that site name: the pool operator invites you (you get
    an email if the hub sends them), and it waits under **My sites** in the hub

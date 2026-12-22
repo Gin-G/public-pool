@@ -1,0 +1,124 @@
+# Public Pool — Session CRD (product). (design) Schema only: nothing writes these objects yet.
+# One interactive session. Created by the session handler from a verified
+# session.v1 WorkOrder. Deliberately has NO pod-spec fields: the native backend
+# renders the pod from site-owned templates (product/sessions/native). The UID
+# is not in spec either; it is resolved at the site by the identity provider
+# and recorded only in status/audit (docs/identity-mapping.md).
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: sessions.public-pool.io
+  labels:
+    app.kubernetes.io/part-of: public-pool
+spec:
+  group: public-pool.io
+  scope: Namespaced
+  names:
+    kind: Session
+    listKind: SessionList
+    plural: sessions
+    singular: session
+    shortNames: [pps]
+    categories: [public-pool]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - { name: Interface, type: string, jsonPath: .spec.interface }
+        - { name: Flavor, type: string, jsonPath: .spec.flavor }
+        - { name: Phase, type: string, jsonPath: .status.phase }
+        - { name: Reason, type: string, jsonPath: .status.reason }
+        - { name: Ends-By, type: date, jsonPath: .status.endsBy }
+        - { name: Age, type: date, jsonPath: .metadata.creationTimestamp }
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            apiVersion: { type: string }
+            kind: { type: string }
+            metadata: { type: object }
+            spec:
+              type: object
+              required: [sessionId, workOrderRef, subject, interface, flavor]
+              x-kubernetes-validations:
+                - rule: self.sessionId == oldSelf.sessionId && self.subject == oldSelf.subject
+                  message: sessionId and subject are immutable
+              properties:
+                sessionId: { type: string }
+                workOrderRef:
+                  type: object
+                  required: [name]
+                  properties:
+                    name: { type: string }
+                subject:
+                  type: object
+                  required: [sub]
+                  properties:
+                    sub: { type: string, description: "Pool identity" }
+                    claims:
+                      type: object
+                      additionalProperties: { type: string }
+                interface:
+                  type: string
+                  enum: [terminal, codeServer, jupyterlab, desktop]
+                flavor: { type: string, description: "Must be a flavor in this site's SiteOffer" }
+                timeouts:
+                  type: object
+                  properties:
+                    idle: { type: string, description: "Effective value is min(requested, site policy)" }
+                    maxLifetime: { type: string }
+                route:
+                  type: object
+                  properties:
+                    host: { type: string }
+                    mode: { type: string, enum: [ingress, gatewayAPI, hubTunnel] }
+                stop:
+                  type: boolean
+                  default: false
+                  description: Set by a session-stop.v1 order, site drain, or admin.
+            status:
+              type: object
+              properties:
+                phase:
+                  type: string
+                  enum: [Requested, Rejected, Scheduling, Starting, Running, Stopping, Stopped, Failed, Lost]
+                reason:
+                  type: string
+                  enum: [unmapped, invalid-mapping, provider-unavailable, idmap-mismatch, policy-denied, capacity, drain, image-not-allowed, idle-timeout, max-lifetime, user-stop, error]
+                message: { type: string }
+                identity:
+                  type: object
+                  description: Resolved site identity. Stays at the site; never reported to the hub.
+                  properties:
+                    username: { type: string }
+                    uid: { type: integer, format: int64 }
+                    gid: { type: integer, format: int64 }
+                    supplementalGroups:
+                      type: array
+                      items: { type: integer, format: int64 }
+                    provider: { type: string }
+                    mapVersion: { type: string }
+                namespace: { type: string }
+                podName: { type: string }
+                url: { type: string }
+                startedAt: { type: string, format: date-time }
+                lastActivity: { type: string, format: date-time }
+                endsBy: { type: string, format: date-time }
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required: [type, status, lastTransitionTime, reason, message]
+                    properties:
+                      type: { type: string }
+                      status: { type: string, enum: ["True", "False", "Unknown"] }
+                      observedGeneration: { type: integer, format: int64 }
+                      lastTransitionTime: { type: string, format: date-time }
+                      reason: { type: string }
+                      message: { type: string }
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [type]

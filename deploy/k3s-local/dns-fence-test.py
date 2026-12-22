@@ -16,7 +16,7 @@ import sys
 import yaml
 
 CONTAINER, RUNTIME = sys.argv[1], sys.argv[2]
-AS = "system:serviceaccount:public-pool:rp-public-pool-hub"
+AS = "system:serviceaccount:public-pool:pp-public-pool-hub"
 NS = "public-pool"
 DOMAIN = "home.example.org"
 res = {"ok": 0, "fail": 0}
@@ -57,7 +57,7 @@ def record(site="alpha"):
         "apiVersion": "externaldns.k8s.io/v1alpha1",
         "kind": "DNSEndpoint",
         "metadata": {
-            "name": "rp-public-pool-hub-sessions-" + site,
+            "name": "pp-public-pool-hub-sessions-" + site,
             "namespace": NS,
             "labels": {
                 "public-pool.io/sessions-record": site,
@@ -142,7 +142,7 @@ variant(
 variant("no endpoints", lambda o: o["spec"].update(endpoints=[]))
 variant(
     "a name not its label's",
-    lambda o: o["metadata"].update(name="rp-public-pool-hub-sessions-beta"),
+    lambda o: o["metadata"].update(name="pp-public-pool-hub-sessions-beta"),
 )
 variant("someone else's name", lambda o: o["metadata"].update(name="hub-host"))
 variant(
@@ -153,7 +153,7 @@ variant(
     "a site with a dot (a name one level deeper)",
     lambda o: (
         o["metadata"]["labels"].update({"public-pool.io/sessions-record": "x.pool"}),
-        o["metadata"].update(name="rp-public-pool-hub-sessions-x.pool"),
+        o["metadata"].update(name="pp-public-pool-hub-sessions-x.pool"),
         ep(o).update(dnsName="pool-sessions-x.pool." + DOMAIN),
     ),
 )

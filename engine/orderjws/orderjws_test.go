@@ -13,7 +13,7 @@ import (
 
 	jose "github.com/go-jose/go-jose/v4"
 
-	"github.com/Gin-G/public-pool-src/engine/keys"
+	"github.com/Gin-G/public-pool/engine/keys"
 )
 
 func TestSignVerify(t *testing.T) {

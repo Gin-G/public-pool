@@ -35,9 +35,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/Gin-G/public-pool-src/engine/hub/access"
-	"github.com/Gin-G/public-pool-src/engine/hub/store"
-	"github.com/Gin-G/public-pool-src/engine/hub/workorders"
+	"github.com/Gin-G/public-pool/engine/hub/access"
+	"github.com/Gin-G/public-pool/engine/hub/store"
+	"github.com/Gin-G/public-pool/engine/hub/workorders"
 )
 
 // Actions a window takes at its start.
@@ -428,9 +428,9 @@ func (s *Service) Remove(ctx context.Context, actor string, roles access.Roles, 
 // siteTables hold rows for one site; Delete drops them (work orders last but
 // one, the site itself last). The audit log is kept.
 var siteTables = []string{
-	"engine.maintenance_windows", "engine.favorites", "engine.site_contacts", "engine.site_users", "engine.site_denials",
+	"engine.maintenance_windows", "engine.favorites", "engine.site_contacts", "engine.template_approvals", "engine.site_users", "engine.site_denials",
 	"engine.pending_access", "engine.access_requests", "engine.site_templates", "engine.site_sizes", "engine.limits",
-	"engine.site_networks", "engine.template_bans",
+	"engine.site_networks", "engine.template_bans", "engine.site_tunnels",
 }
 
 // Delete forgets a site that left or was revoked (pool operators only):

@@ -1,82 +1,87 @@
-# Roadmap: later
+# Roadmap
 
-> These items are **not** part of the core flow (log in → find data → launch a
-> terminal/UI next to it). They get no code or directories until a phase picks
-> them up. Phase 4 chooses from this list based on what participating sites
-> need and what `docs/pilot-log.md` shows.
+> Nothing here is built. The first two sections are proposed work before a
+> release and before opening a pool to people its operators don't know. The
+> rest are ideas with no code or directories until someone picks them up.
 
-## Other pools on the same engine
+## Before the first release
 
-The engine (`engine/`) knows nothing about research; Public Pool is one
-product on it. Two other products have been discussed (working names only, not
-checked for conflicts):
+- **Install from the quickstart, on a fresh cluster, timed.** The quickstart
+  was rewritten to match the code (ADR-0036) and has only been rendered, not
+  followed on a cluster. `deploy/kind/e2e.sh`, which should do it in CI, is
+  still a dry run.
+- **Run the real e2e in CI.** `deploy/kind-local/e2e.sh` and the fence scripts
+  (`deploy/k3s-local/fence.sh`, `dns-fence.sh`) are run by hand today.
+- **Recover launches after an agent restart.** An order delivered just before
+  the restart is never resumed.
 
-- **An open or community pool**, where anyone may contribute a machine and anyone may use it. This is volunteer computing, the space of BOINC, Golem, and Akash. The hard parts are mostly not code:
-  - sandboxed runtimes (gVisor, Kata, or Firecracker) so a contributor's machine is safe from users
-  - outbound traffic blocked by default, so contributors don't get abuse reports for what users do
-  - an abuse-handling and takedown process and an acceptable-use policy
-  - users accepting that the machine owner can see everything they run
-  - churn: home machines sleep, change IPs, and disappear
-- **A private pool for one organization**: a business or institution runs its own hub over its own clusters with its own IdP. This is mostly packaging: the engine plus a product with company SSO instead of CILogon and without ACCESS allocations.
+## Before a pool is open to strangers
 
-Both reuse the quick-join path (ADR-0013). Neither starts before Public Pool
-has run a pilot.
+Today everyone in a pool was invited or let in by someone. A pool where
+anyone may join, or use what others share, is volunteer computing, the space
+of BOINC, Golem and Akash. Most of the hard parts aren't code:
 
-## HPC bridges
+- **Stronger isolation:** a sandboxed runtime (gVisor, Kata or Firecracker),
+  so a site is safe from the people using it. Sessions are locked-down
+  containers that share the node's kernel.
+- **Outbound traffic closed by default.** Sessions may reach the public
+  internet unless the site turns it off
+  (`platform.networkPolicy.sessions.internet`), so the site's owner gets the
+  abuse reports.
+- **An acceptable-use policy**, and a way to report and act on abuse.
+- **Telling users plainly** that a site's owner can see everything they run
+  there.
+- **Churn:** home machines sleep, change address and disappear. A site that
+  vanishes is marked `Unreachable`, and nothing cleans up after it.
 
-Many datasets sit next to HPC systems as well as Kubernetes clusters.
+## Paying for compute
 
-- **Short-lived SSH certificates:** the site trusts a CA, and the hub or site issues a certificate for the mapped username after login. A researcher could then go from a session to a site's login nodes without managing keys.
-- **Batch submission:** PBS or Slurm jobs submitted *as the user* through the site's REST interfaces, so work can move from interactive exploration to batch. TODO(verify): which REST interfaces each scheduler and site exposes (e.g. a Slurm REST daemon, PBS equivalents) and how they authenticate users.
+An idea, not a plan: a site sets a price, a user pays for the time they use,
+and the pool's operator keeps a small share. Vast.ai and others already do this
+for GPUs. It needs everything in the section above first, since a paying user
+is a stranger, and then:
 
-Both depend on mature identity mapping (ADR-0004) and site-side trust decisions.
+- **Metering** that a site and a user both accept: session start and end are
+  recorded today, but only the hub and the site see them.
+- **Prices and a spending limit**, shown before a launch and enforced during it.
+- **Payments and payouts** through a provider that verifies the sellers. The
+  hub should never hold money or card numbers.
+- **Refunds and disputes**, when a site vanishes mid-session.
+- **When a machine is offered:** a schedule, such as nights only, that ends
+  sessions with notice when its owner wants it back.
 
-## GitOps-hosted long-running apps
+It needs an ADR before any code.
 
-Some researchers want more than a session: a dashboard, a small API, or a data
-portal that runs for weeks next to a dataset. A later phase could let a site
-accept "app" work orders that resolve to Argo CD Applications in the user's or
-project's namespace, under the same site policy, quotas, and identity mapping.
-This needs a new payload type and a much more careful threat-model update,
-since long-running and exposed services change the risk (T-5).
+## Joining without Kubernetes
 
-## Bare-metal leases via Tinkerbell
+One command that installs k3s, asks a few questions and joins the pool
+(ADR-0013). `deploy/quick-join/` is a stub.
 
-For workloads that need whole nodes (special hardware, kernel-level
-experiments), sites could offer bare-metal leases provisioned with Tinkerbell.
-This is a different product shape from sessions, overlaps with what Chameleon
-offers (see `docs/prior-art.md`), and would only be pursued if pilot sites ask
-for it. TODO(verify): Tinkerbell's current APIs and project status.
+## Long-running apps
 
-## Coder, Open OnDemand, and JupyterHub launch backends
+An app that runs for weeks, or serves other people, would be a new work-order
+type under the same site policy, approvals, limits and identity mapping. It
+changes the risk (threat model T-5), so it needs an ADR and a threat-model
+update first. Batch jobs are out of scope (ADR-0036 §1).
 
-Adapters that launch sessions on a site's existing Coder, OOD, or JupyterHub
-instead of the native session pod, keeping "my sessions", timeouts, and
-metrics where possible. Designed in ADR-0009. JupyterHub would follow the same
-pattern. TODO(verify): the JupyterHub REST API for spawning servers on behalf
-of users and how its authentication would be delegated.
+## GPU desktops
 
-## Multi-platform "where can I run" view
+A desktop that streams well enough for games: hardware encoding, WebRTC and
+controllers. Spike notes in ADR-0035.
 
-Expand placement into an advice view across platforms. For a dataset or
-workflow, show where it could run: Public Pool sites, the site's HPC queues,
-OSPool/OSDF-accessible data, or other platforms. This is a discovery feature
-built on the dataset catalog and does not launch work on other platforms
-itself.
+## Approvals the site enforces
 
-## Accounting against allocations
+Approvals per template (ADR-0037) are checked at the hub. A site could also
+hold rules of its own that its agent checks, so that a compromised hub can't
+get around them.
 
-Record usage (core-hours, GPU-hours, storage) per session against a project or
-allocation, and optionally enforce limits. This depends on the outcome of the
-allocation verification spike (ADR-0005). Until we know what CILogon/ACCESS
-release and whether any allocation API is available, only basic usage records
-and pilot metrics are kept.
+## Work that follows people
 
-## Evaluate Tapis
+Settings files already do (ADR-0039). Carrying the rest of a home directory
+between sites needs object storage (ADR-0025).
 
-Tapis provides APIs for jobs, systems, files, and identity across research
-computing sites. TODO(verify): its current feature set and deployment model.
-Evaluate whether Public Pool should integrate with it (e.g. as a launch
-backend or for file and system metadata), reuse parts of it, or explain clearly
-why it is a different layer. The outcome is a short evaluation document, then
-possibly an ADR.
+## Bare-metal leases
+
+Whole nodes provisioned with Tinkerbell, for workloads that need special
+hardware or a kernel of their own. A different product shape from sessions.
+TODO(verify): Tinkerbell's current APIs and project status.

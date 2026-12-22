@@ -12,17 +12,21 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, submodules: true }
+        with: { persist-credentials: false }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.12" }
       - name: yamllint
         run: |
           pip install yamllint==1.38.0
-          # The chart and examples are linted in the install repository (submodule install/).
-          yamllint -d '{extends: relaxed, rules: {line-length: disable}, ignore: ["install/", "charts/", "examples/"]}' .
+          # Helm templates are Go templates, not YAML.
+          yamllint -d '{extends: relaxed, rules: {line-length: disable}, ignore: ["charts/public-pool/templates/", "charts/public-pool/charts/"]}' .
       - uses: DavidAnson/markdownlint-cli2-action@696eb3f2509270d7b882d2aa68347bc676e7af34 # v25.0.0
         with:
           globs: "**/*.md"
+      - name: links, and agent tooling that names real files
+        run: |
+          python3 .claude/skills/check/links.py .
+          python3 .claude/skills/check/tooling.py .
 
   go:
     runs-on: ubuntu-24.04
@@ -30,13 +34,13 @@ jobs:
     services:
       postgres:
         image: docker.io/library/postgres:18.6
-        env: { POSTGRES_PASSWORD: test, POSTGRES_DB: rp }
+        env: { POSTGRES_PASSWORD: test, POSTGRES_DB: pp }
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, submodules: true }
+        with: { persist-credentials: false }
       - id: check
         run: if [ -f go.mod ]; then echo "present=true" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -51,7 +55,7 @@ jobs:
       - name: go test
         if: steps.check.outputs.present == 'true'
         env:
-          RP_TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/rp
+          PP_TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/pp
         # -p 1: the Postgres tests share one database and reset it per test.
         run: go test -p 1 ./...
       - name: engine must not import product
@@ -59,7 +63,7 @@ jobs:
         # ADR-0001. TODO: replace with golangci-lint depguard rule (golangci-lint v2.15.0)
         # once there is real Go code; this grep is a stand-in.
         run: |
-          if grep -rn --include='*.go' '"github.com/Gin-G/public-pool-src/product' engine/; then
+          if grep -rn --include='*.go' '"github.com/Gin-G/public-pool/product' engine/; then
             echo "engine/ imports product/ (forbidden by ADR-0001)"; exit 1
           fi
 
@@ -68,14 +72,14 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, submodules: true }
+        with: { persist-credentials: false }
       - run: python3 .github/scripts/check-pins.py
 
   python:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, submodules: true }
+        with: { persist-credentials: false }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.12" }
       - name: ruff

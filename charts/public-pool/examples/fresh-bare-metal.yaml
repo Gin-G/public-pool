@@ -1,0 +1,66 @@
+# Fresh bare-metal cluster (e.g. a new on-prem cluster) running hub+site with
+# bundled dependencies. Use with values-fresh.yaml. Assumes a LoadBalancer
+# implementation exists (e.g. MetalLB) or the ingress is exposed another way.
+
+role: hub+site
+
+global:
+  clusterName: onprem-1
+  baseDomain: example.org
+
+images:
+  hub:       { tag: "0.1.0" }
+  services:  { tag: "0.1.0" }
+  portal:    { tag: "0.1.0" }
+  agent:     { tag: "0.1.0" }
+  authProxy: { tag: "0.1.0" }
+
+dependencies:
+  certManager: { install: true }
+  ingress:     { install: true, controller: traefik }
+  postgres:    { install: true, operator: cnpg }
+
+engine:
+  hub:
+    publicURL: https://pool.example.org
+    bootstrapOperators: ["TODO-operator-sub"]
+    signing:
+      recoveryPublicKeyRef: { name: public-pool-recovery-key }   # public half only
+    database: { mode: bundled, bundled: { size: 20Gi } }
+  site:
+    name: onprem-1
+    hubURL: https://pool-agents.example.org
+
+platform:
+  storage:
+    classes: { default: "", rwx: "" }   # set to your provisioner's classes
+  ingress:
+    mode: ingress
+    className: traefik
+    tls:
+      certManager:
+        enabled: true
+        # DNS-01 is needed for the wildcard certificate that covers the sessions hosts. Create this issuer yourself.
+        issuerRef: { kind: ClusterIssuer, name: letsencrypt-dns01 }
+  networkPolicy:
+    # The bundled Traefik (dependencies.ingress) runs in this release's namespace (ADR-0028 §5).
+    components:
+      ingressController: { namespace: public-pool, podLabels: { app.kubernetes.io/name: traefik } }
+  loadBalancer:
+    serviceAnnotations: {}              # e.g. MetalLB address-pool annotation; TODO(verify) key for your LB
+
+publicPool:
+  auth:
+    provider: oidc
+    issuer: https://idp.example.org     # replace with your OIDC provider's issuer URL
+    existingSecret: hub-oidc
+  identityMapping:
+    provider: static
+    static:
+      ref: { kind: Secret, name: identity-map, key: map.yaml }
+
+# Keys live in a bundled OpenBao (ADR-0023). Create its unseal key first:
+#   kubectl -n public-pool create secret generic pp-openbao-unseal --from-file=key=<(openssl rand 32)
+openbao:
+  bundled:
+    unsealKeySecret: pp-openbao-unseal

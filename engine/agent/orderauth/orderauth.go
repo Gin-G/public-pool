@@ -32,9 +32,9 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 
-	"github.com/Gin-G/public-pool-src/engine/api"
-	"github.com/Gin-G/public-pool-src/engine/keys"
-	"github.com/Gin-G/public-pool-src/engine/orderjws"
+	"github.com/Gin-G/public-pool/engine/api"
+	"github.com/Gin-G/public-pool/engine/keys"
+	"github.com/Gin-G/public-pool/engine/orderjws"
 )
 
 // ErrReplay: the order was already accepted once. Skip it silently.

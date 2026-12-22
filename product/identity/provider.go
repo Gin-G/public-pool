@@ -3,11 +3,12 @@
 
 // Package identity maps a pool identity (OIDC sub) to a site POSIX identity.
 //
-// Phase 0: interface and types only. Design: install/docs/identity-mapping.md §4.
-// Provider choice and final interface: docs/adr/0004-identity-mapping-provider.md.
+// Two providers are built: static (a map the site maintains) and allocate
+// (each person gets a uid of their own on first launch, for sites whose users
+// have no accounts there). Guide: docs/identity-mapping.md §4.
+// Decision: docs/adr/0004-identity-mapping-provider.md.
 //
-// TODO(ADR-0004): validation helpers (uid floor, uniqueness, gid resolvable),
-// result cache (cacheTTL), and the passwd/group overlay renderer (§6.4).
+// TODO(ADR-0004): result cache (cacheTTL).
 package identity
 
 import (
@@ -17,12 +18,12 @@ import (
 
 // PoolIdentity is the hub-side identity carried in a session work order.
 type PoolIdentity struct {
-	// Sub is the OIDC subject from CILogon (or the generic OIDC provider).
+	// Sub is the OIDC subject from the pool's OIDC provider.
 	Sub string
 	// Claims are the login claims the site asked for
 	// (engine.site.policy.requiredClaims), read from the ID token the agent
 	// verified; without that, "email" is the hub's hint. Hints only; never
-	// keys. TODO(verify): claim names released for ACCESS.
+	// keys. Which claims exist depends on the identity provider.
 	Claims map[string]string
 }
 
@@ -48,7 +49,7 @@ var (
 )
 
 // Provider resolves pool identities to site identities.
-// Implementations: static (Phase 1 default), ldap, accountAPI.
+// Implementations: static, allocate.
 type Provider interface {
 	// Resolve returns the site identity or one of ErrUnmapped, ErrInvalid,
 	// ErrProviderUnavailable (possibly wrapped).

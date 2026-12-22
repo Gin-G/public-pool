@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Gin-G/public-pool-src/engine/hub/access"
-	"github.com/Gin-G/public-pool-src/engine/hub/enrollment"
+	"github.com/Gin-G/public-pool/engine/hub/access"
+	"github.com/Gin-G/public-pool/engine/hub/enrollment"
 )
 
 // Manage access (operators): one person's hub role and their role at each
@@ -72,7 +72,8 @@ func (c *Console) personPage(w http.ResponseWriter, r *http.Request, s *Session)
 }
 
 // setSiteRole sets one person's role at one site: "" (no access), user
-// (may launch), or admin (may launch and manage the site's access).
+// (may launch what the site's admins approve), or admin (may launch
+// anything there and manage the site's access).
 func (c *Console) setSiteRole(w http.ResponseWriter, r *http.Request, s *Session) {
 	ctx := r.Context()
 	sub, site, role := r.FormValue("sub"), r.FormValue("site"), r.FormValue("role")
@@ -97,10 +98,10 @@ func (c *Console) setSiteRole(w http.ResponseWriter, r *http.Request, s *Session
 		msg = "Removed from " + site + "; any sessions they had there are being stopped."
 	case role == access.RoleUser && cur == access.RoleAdmin:
 		err = c.access.Revoke(ctx, s.Sub, s.Roles, site, sub, access.RoleAdmin)
-		msg = "They're a site user at " + site + " now, no longer an admin."
+		msg = "They're a site user at " + site + " now, no longer an admin. They may launch only what its admins approve."
 	default:
 		_, err = c.access.Grant(ctx, s.Sub, s.Roles, site, sub, role)
-		msg = "They may launch at " + site + " now."
+		msg = "They're a site user at " + site + " now. Its admins approve what they may launch."
 		if role == access.RoleAdmin {
 			msg = "They're a site admin at " + site + " now."
 		}

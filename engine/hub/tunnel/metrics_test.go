@@ -12,12 +12,12 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/Gin-G/public-pool-src/engine/agent/sitelink"
-	"github.com/Gin-G/public-pool-src/engine/hub/hubmetrics"
-	"github.com/Gin-G/public-pool-src/engine/hub/store"
-	"github.com/Gin-G/public-pool-src/engine/hub/tunnel"
-	"github.com/Gin-G/public-pool-src/engine/hub/workorders"
-	"github.com/Gin-G/public-pool-src/engine/metrics"
+	"github.com/Gin-G/public-pool/engine/agent/sitelink"
+	"github.com/Gin-G/public-pool/engine/hub/hubmetrics"
+	"github.com/Gin-G/public-pool/engine/hub/store"
+	"github.com/Gin-G/public-pool/engine/hub/tunnel"
+	"github.com/Gin-G/public-pool/engine/hub/workorders"
+	"github.com/Gin-G/public-pool/engine/metrics"
 )
 
 // checkMetrics runs after TestSessionThroughTunnel: what the hub and the

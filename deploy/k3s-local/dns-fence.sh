@@ -21,12 +21,12 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${HERE}/../.." && pwd)"
 VERSIONS="${VERSIONS:-v1.31.4-k3s1 v1.35.8-k3s1}"
 RUNTIME="${RUNTIME:-docker}"
-C=rp-dns-fence-k3s
+C="pp-dns-fence-k3s-$$"   # so that several can run at once
 WORK="$(mktemp -d)"
 trap '"${RUNTIME}" rm -f "${C}" >/dev/null 2>&1 || true; rm -rf "${WORK}"' EXIT
 
 cd "${REPO_ROOT}"
-helm template rp charts/public-pool -n public-pool \
+helm template pp charts/public-pool -n public-pool \
   -f charts/public-pool/examples/single-node.yaml -f "${HERE}/dns-values.yaml" \
   --set namespaces.system=public-pool > "${WORK}/all.yaml"
 python3 - "${WORK}/all.yaml" "${WORK}" <<'PY'
@@ -55,29 +55,29 @@ for v in ${VERSIONS}; do
   sleep 5   # the API server loads the policy
 
   port="$("${RUNTIME}" port "${C}" 6443/tcp | head -1 | sed 's/.*://')"
-  token="$("${RUNTIME}" exec "${C}" kubectl create token rp-public-pool-hub -n public-pool --duration=600s)"
+  token="$("${RUNTIME}" exec "${C}" kubectl create token pp-public-pool-hub -n public-pool --duration=600s)"
   "${RUNTIME}" exec "${C}" cat /etc/rancher/k3s/k3s.yaml | python3 -c '
 import sys, yaml
 k = yaml.safe_load(sys.stdin)
 k["users"][0]["user"] = {"token": sys.argv[1]}
 k["clusters"][0]["cluster"]["server"] = "https://127.0.0.1:" + sys.argv[2]
 print(yaml.safe_dump(k))' "${token}" "${port}" > "${WORK}/hub.kubeconfig"
-  RP_DNS_KUBECONFIG="${WORK}/hub.kubeconfig" RP_DNS_VALUES="${WORK}/hub.yaml" \
+  PP_DNS_KUBECONFIG="${WORK}/hub.kubeconfig" PP_DNS_VALUES="${WORK}/hub.yaml" \
     go test -count=1 -run TestLiveFence -v ./engine/hub/dnsrecords/ | grep -E '^(--- |ok|FAIL)' \
     || { echo "FAIL the hub's own records"; exit 1; }
   echo "ok   the reconciler's records are admitted"
   python3 "${HERE}/dns-fence-test.py" "${C}" "${RUNTIME}"
 
-  "${RUNTIME}" exec "${C}" kubectl delete validatingadmissionpolicybinding rp-public-pool-hub-dns-fence >/dev/null
+  "${RUNTIME}" exec "${C}" kubectl delete validatingadmissionpolicybinding pp-public-pool-hub-dns-fence >/dev/null
   sleep 3
   python3 - "${C}" "${RUNTIME}" <<'PY' || { echo "FAIL without the fence, the hijack is still refused: the test proves nothing"; exit 1; }
 import subprocess, sys, yaml
 o = {"apiVersion": "externaldns.k8s.io/v1alpha1", "kind": "DNSEndpoint",
-     "metadata": {"name": "rp-public-pool-hub-sessions-x", "namespace": "public-pool",
+     "metadata": {"name": "pp-public-pool-hub-sessions-x", "namespace": "public-pool",
                   "labels": {"public-pool.io/sessions-record": "x"}},
      "spec": {"endpoints": [{"dnsName": "pool.home.example.org", "recordType": "A", "targets": ["203.0.113.7"]}]}}
 p = subprocess.run([sys.argv[2], "exec", "-i", sys.argv[1], "kubectl",
-                    "--as=system:serviceaccount:public-pool:rp-public-pool-hub",
+                    "--as=system:serviceaccount:public-pool:pp-public-pool-hub",
                     "create", "--dry-run=server", "-f", "-"], input=yaml.safe_dump(o), capture_output=True, text=True)
 sys.exit(p.returncode)
 PY

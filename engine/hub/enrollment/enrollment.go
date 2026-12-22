@@ -3,7 +3,7 @@
 
 // Package enrollment: hosting requests, person-bound invitations, device
 // codes, join requests, and explicit operator approval (ADR-0014, ADR-0002,
-// install/docs/site-enrollment.md).
+// docs/site-enrollment.md).
 //
 // Invariants this package enforces:
 //   - A join request exists only when a signed-in person confirms a cluster's
@@ -37,9 +37,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/Gin-G/public-pool-src/engine/api"
-	"github.com/Gin-G/public-pool-src/engine/hub/store"
-	"github.com/Gin-G/public-pool-src/engine/proof"
+	"github.com/Gin-G/public-pool/engine/api"
+	"github.com/Gin-G/public-pool/engine/hub/store"
+	"github.com/Gin-G/public-pool/engine/proof"
 )
 
 const (
@@ -1120,7 +1120,7 @@ func FormatCode(code string) string {
 }
 
 func hashCode(code string) []byte {
-	h := sha256.Sum256([]byte("rp-device-code:" + code))
+	h := sha256.Sum256([]byte("pp-device-code:" + code))
 	return h[:]
 }
 

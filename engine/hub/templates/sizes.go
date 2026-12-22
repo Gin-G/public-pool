@@ -10,8 +10,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	engineconfig "github.com/Gin-G/public-pool-src/engine/config"
-	"github.com/Gin-G/public-pool-src/engine/hub/store"
+	engineconfig "github.com/Gin-G/public-pool/engine/config"
+	"github.com/Gin-G/public-pool/engine/hub/store"
 )
 
 // --- sizes (ADR-0021) ------------------------------------------------------------

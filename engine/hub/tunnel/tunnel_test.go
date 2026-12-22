@@ -25,18 +25,18 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/Gin-G/public-pool-src/engine/agent/orderauth"
-	"github.com/Gin-G/public-pool-src/engine/agent/sitelink"
-	"github.com/Gin-G/public-pool-src/engine/api"
-	"github.com/Gin-G/public-pool-src/engine/hub/enrollment"
-	"github.com/Gin-G/public-pool-src/engine/hub/store"
-	"github.com/Gin-G/public-pool-src/engine/hub/store/storetest"
-	"github.com/Gin-G/public-pool-src/engine/hub/tunnel"
-	"github.com/Gin-G/public-pool-src/engine/hub/workorders"
-	"github.com/Gin-G/public-pool-src/engine/internal/oidctest"
-	"github.com/Gin-G/public-pool-src/engine/keys"
-	"github.com/Gin-G/public-pool-src/engine/orderjws"
-	"github.com/Gin-G/public-pool-src/engine/proof"
+	"github.com/Gin-G/public-pool/engine/agent/orderauth"
+	"github.com/Gin-G/public-pool/engine/agent/sitelink"
+	"github.com/Gin-G/public-pool/engine/api"
+	"github.com/Gin-G/public-pool/engine/hub/enrollment"
+	"github.com/Gin-G/public-pool/engine/hub/store"
+	"github.com/Gin-G/public-pool/engine/hub/store/storetest"
+	"github.com/Gin-G/public-pool/engine/hub/tunnel"
+	"github.com/Gin-G/public-pool/engine/hub/workorders"
+	"github.com/Gin-G/public-pool/engine/internal/oidctest"
+	"github.com/Gin-G/public-pool/engine/keys"
+	"github.com/Gin-G/public-pool/engine/orderjws"
+	"github.com/Gin-G/public-pool/engine/proof"
 )
 
 // fakeSessions plays the product's session backend at the site: every route
@@ -102,7 +102,7 @@ func TestSessionThroughTunnel(t *testing.T) {
 			w.Header().Set("Service-Worker-Allowed", "/")
 			w.Header().Set("Clear-Site-Data", `"cookies"`)
 			w.Header().Add("Set-Cookie", "wide=1; Path=/; Domain=pool.test")
-			w.Header().Add("Set-Cookie", "__Secure-rp_s_aaaaaaaaaaaaaaaa=forged; Path=/s/aaaaaaaaaaaaaaaa/; Secure")
+			w.Header().Add("Set-Cookie", "__Secure-pp_s_aaaaaaaaaaaaaaaa=forged; Path=/s/aaaaaaaaaaaaaaaa/; Secure")
 			fmt.Fprint(w, "hostile")
 		case strings.HasSuffix(r.URL.Path, "/home"):
 			http.Redirect(w, r, "/elsewhere", http.StatusFound)
@@ -190,7 +190,7 @@ func TestSessionThroughTunnel(t *testing.T) {
 
 	eventually(t, "offer and tunnel", func() bool {
 		offers, _ := orders.Offers(ctx)
-		return len(offers) == 1 && offers[0].Health == workorders.HealthReady && reg.Connected("site-a")
+		return len(offers) == 1 && offers[0].Health == workorders.HealthReady && slices.Contains(reg.ConnectedSites(), "site-a")
 	})
 
 	// Someone else's key can't publish for this site.
@@ -272,7 +272,7 @@ func TestSessionThroughTunnel(t *testing.T) {
 	state := loc.Query().Get("state")
 	var stateCookie string
 	for _, c := range resp.Cookies() {
-		if strings.HasPrefix(c.Name, "__Secure-rp_st_") && c.Path == base && c.HttpOnly && c.Secure {
+		if strings.HasPrefix(c.Name, "__Secure-pp_st_") && c.Path == base && c.HttpOnly && c.Secure {
 			stateCookie = c.Name + "=" + c.Value
 		}
 	}
@@ -289,17 +289,17 @@ func TestSessionThroughTunnel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	authURL := base + "_rp/auth?" + url.Values{"code": {code1}, "state": {state}}.Encode()
+	authURL := base + "_pp/auth?" + url.Values{"code": {code1}, "state": {state}}.Encode()
 	// The link alone, forwarded to another browser (no state cookie): useless.
 	if code, _, _ := get(authURL, ""); code != http.StatusForbidden {
 		t.Fatalf("forwarded link: %d", code)
 	}
 	code2, _ := orders.IssueCode(ctx, o.RouteID, "jane", jane, workorders.HashState(state))
-	authURL = base + "_rp/auth?" + url.Values{"code": {code2}, "state": {state}}.Encode()
+	authURL = base + "_pp/auth?" + url.Values{"code": {code2}, "state": {state}}.Encode()
 	code, _, resp = get(authURL, stateCookie)
 	var cookie string
 	for _, c := range resp.Cookies() {
-		if strings.HasPrefix(c.Name, "__Secure-rp_s_") && c.Value != "" {
+		if strings.HasPrefix(c.Name, "__Secure-pp_s_") && c.Value != "" {
 			if c.Path != base || !c.HttpOnly || !c.Secure {
 				t.Fatalf("session cookie must be scoped to the session's path: %+v", c)
 			}
@@ -317,7 +317,7 @@ func TestSessionThroughTunnel(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(body, "hello from the session") || !strings.Contains(body, "host="+host) || !strings.Contains(body, "path="+base+"lab") {
 		t.Fatalf("proxied: %d %s", code, body)
 	}
-	if strings.Contains(body, "__Secure-rp_s") || !strings.Contains(body, "other=1") {
+	if strings.Contains(body, "__Secure-pp_s") || !strings.Contains(body, "other=1") {
 		t.Fatalf("the hub's cookie must not reach the session (and others must): %s", body)
 	}
 
@@ -623,7 +623,7 @@ func openAs(t *testing.T, ctx context.Context, orders *workorders.Service, route
 	state := loc.Query().Get("state")
 	var stateCookie string
 	for _, c := range resp.Cookies() {
-		if strings.HasPrefix(c.Name, "__Secure-rp_st_") {
+		if strings.HasPrefix(c.Name, "__Secure-pp_st_") {
 			stateCookie = c.Name + "=" + c.Value
 		}
 	}
@@ -631,9 +631,9 @@ func openAs(t *testing.T, ctx context.Context, orders *workorders.Service, route
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, resp = get(base+"_rp/auth?"+url.Values{"code": {code}, "state": {state}}.Encode(), stateCookie)
+	_, _, resp = get(base+"_pp/auth?"+url.Values{"code": {code}, "state": {state}}.Encode(), stateCookie)
 	for _, c := range resp.Cookies() {
-		if strings.HasPrefix(c.Name, "__Secure-rp_s_") && c.Value != "" {
+		if strings.HasPrefix(c.Name, "__Secure-pp_s_") && c.Value != "" {
 			return c.Name + "=" + c.Value
 		}
 	}

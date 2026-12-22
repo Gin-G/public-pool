@@ -8,13 +8,13 @@
 //	run        join if needed, then keep running (later: offers, work orders, tunnel)
 //	join       print a join code for the site admin to confirm at the hub's /join
 //	           page, then wait for the pool operator's explicit approval
-//	           (install/docs/site-enrollment.md, ADR-0002, ADR-0014)
-//	preflight  run runtime checks and exit non-zero on failure (install/docs/preflight.md)
+//	           (docs/site-enrollment.md, ADR-0002, ADR-0014)
+//	preflight  run runtime checks and exit non-zero on failure (docs/preflight.md)
 //
 // TODO(ADR-0006): CLI framework choice. Stdlib only for now.
 // This main lives in the top-level cmd/ because it composes the engine agent
 // runtime (engine/agent) with product plug-ins (product/identity,
-// product/sessions/native, dataset preflight checks). cmd/ may import both;
+// product/sessions/native, product/checks). cmd/ may import both;
 // engine/ may never import product/ (ADR-0001).
 package main
 

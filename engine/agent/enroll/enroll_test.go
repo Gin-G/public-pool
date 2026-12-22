@@ -23,11 +23,11 @@ import (
 
 	jose "github.com/go-jose/go-jose/v4"
 
-	"github.com/Gin-G/public-pool-src/engine/api"
-	"github.com/Gin-G/public-pool-src/engine/hub/enrollment"
-	"github.com/Gin-G/public-pool-src/engine/hub/store/storetest"
-	"github.com/Gin-G/public-pool-src/engine/keys"
-	"github.com/Gin-G/public-pool-src/engine/proof"
+	"github.com/Gin-G/public-pool/engine/api"
+	"github.com/Gin-G/public-pool/engine/hub/enrollment"
+	"github.com/Gin-G/public-pool/engine/hub/store/storetest"
+	"github.com/Gin-G/public-pool/engine/keys"
+	"github.com/Gin-G/public-pool/engine/proof"
 )
 
 const ns = "public-pool"

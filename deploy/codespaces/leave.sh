@@ -7,7 +7,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SITE="$(cat "${REPO_ROOT}/deploy/codespaces/.site-name" 2>/dev/null || echo '<site>')"
-HUB="${RP_HUB_PUBLIC_URL:-<the hub console>}"
+HUB="${PP_HUB_PUBLIC_URL:-<the hub console>}"
 
 cat <<NEXT
 To leave the pool with site ${SITE}:
@@ -18,4 +18,4 @@ To leave the pool with site ${SITE}:
   3. Then press Enter here to uninstall the release.
 NEXT
 read -r -p "Uninstall the release now? [Enter to continue, Ctrl-C to stop] " _
-helm uninstall rp -n public-pool
+helm uninstall pp -n public-pool

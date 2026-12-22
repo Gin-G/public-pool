@@ -15,6 +15,6 @@ config:
   staticClients:
     - id: public-pool
       name: Public Pool (CI)
-      secretEnv: RP_E2E_CLIENT_SECRET
+      secretEnv: PP_E2E_CLIENT_SECRET
       redirectURIs:
         - https://pool.HUB_DOMAIN/auth/callback

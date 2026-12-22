@@ -398,3 +398,19 @@ ul.template-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 
 details.template-card summary .template-icon { width: 28px; height: 28px; margin-right: 6px; }
 .app-icon.has-img { background: none; display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .app-icon img { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }
+
+/* What a site user may launch: apps by sizes (ADR-0037). */
+table.approvals { width: auto; }
+table.approvals th, table.approvals td { padding: 4px 12px; text-align: center; }
+table.approvals th:first-child, table.approvals td:first-child { text-align: left; }
+table.approvals input { width: auto; margin: 0; }
+
+/* Settings: files on the left, the editor beside them (ADR-0039) */
+.files { display: grid; grid-template-columns: minmax(200px, 280px) minmax(0, 1fr); gap: 28px; align-items: start; }
+.files nav ul { list-style: none; margin: 0 0 14px; padding: 0; }
+.files nav li { margin: 2px 0; }
+.files nav li a { font-family: var(--mono); font-size: 0.85rem; overflow-wrap: anywhere; }
+.files nav a[aria-current] { font-weight: 700; color: var(--blue-dark); text-decoration: none; }
+.files nav h3 { margin: 18px 0 6px; font-size: 0.95rem; }
+textarea.editor { font-family: var(--mono); font-size: 0.85rem; line-height: 1.5; tab-size: 4; white-space: pre; word-break: normal; overflow: auto; resize: vertical; min-height: 16rem; }
+@media (max-width: 760px) { .files { grid-template-columns: minmax(0, 1fr); } }

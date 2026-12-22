@@ -51,7 +51,7 @@ research part.
 - **Naming: B.** The name is "Public Pool" across the board. There is no separate engine brand.
   - Binaries: `public-pool-hub`, `public-pool-agent` (`run|join|preflight`), `public-pool` (operator CLI), `public-pool-auth-proxy`.
   - Images: `ghcr.io/gin-g/public-pool-{hub,services,portal,agent,auth-proxy,terminal,code-server}`.
-- **Enforcement: B.** One Go module, `github.com/Gin-G/public-pool-src`, with a `depguard` rule in CI.
+- **Enforcement: B.** One Go module, `github.com/Gin-G/public-pool`, with a `depguard` rule in CI.
   - Python hub services live only under `product/` (package `public_pool`, `product/pyproject.toml`). They call the engine **only through its HTTP API** (`engine/api/openapi.yaml`), never through shared code.
 - **CRD API groups:**
   - `engine.public-pool.io/v1alpha1`: `SiteOffer`, `WorkOrder`.

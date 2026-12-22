@@ -1,0 +1,66 @@
+# Fresh kind cluster running hub+site, with bundled dependencies.
+# Use together with values-fresh.yaml:
+#   -f examples/fresh-kind.yaml -f values-fresh.yaml
+# CI (deploy/kind) uses Dex as the OIDC provider.
+
+role: hub+site
+
+global:
+  clusterName: kind-hub
+  baseDomain: 127.0.0.1.nip.io          # TODO(verify): wildcard DNS approach for CI
+
+images:
+  hub:       { tag: "0.1.0" }
+  services:  { tag: "0.1.0" }
+  portal:    { tag: "0.1.0" }
+  agent:     { tag: "0.1.0" }
+  authProxy: { tag: "0.1.0" }
+
+dependencies:
+  certManager: { install: true }
+  ingress:     { install: true, controller: traefik }
+  postgres:    { install: true, operator: cnpg }
+
+engine:
+  hub:
+    publicURL: https://pool.127.0.0.1.nip.io
+    bootstrapOperators: ["TODO-operator-sub"]
+    signing:
+      recoveryPublicKeyRef: { name: public-pool-recovery-key }   # public half only
+    database: { mode: bundled }
+  site:
+    name: kind-hub
+    hubURL: https://pool-agents.127.0.0.1.nip.io
+
+platform:
+  storage:
+    classes: { default: standard }      # kind's default StorageClass
+  ingress:
+    mode: ingress
+    className: traefik
+    tls:
+      certManager:
+        enabled: true
+        issuerRef: { kind: ClusterIssuer, name: public-pool-selfsigned }
+  networkPolicy:
+    enabled: true                       # TODO(verify): kindnet NetworkPolicy enforcement for the pinned kind version
+    # The bundled Traefik (dependencies.ingress) runs in this release's namespace.
+    components:
+      ingressController: { namespace: public-pool, podLabels: { app.kubernetes.io/name: traefik } }
+
+publicPool:
+  auth:
+    provider: oidc
+    issuer: https://dex.127.0.0.1.nip.io
+    existingSecret: hub-oidc
+    accessIdP: false
+  identityMapping:
+    provider: static
+    static:
+      ref: { kind: ConfigMap, name: identity-map, key: map.yaml }
+
+# Keys live in a bundled OpenBao (ADR-0023). Create its unseal key first:
+#   kubectl -n public-pool create secret generic pp-openbao-unseal --from-file=key=<(openssl rand 32)
+openbao:
+  bundled:
+    unsealKeySecret: pp-openbao-unseal

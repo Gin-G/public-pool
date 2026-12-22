@@ -1,0 +1,48 @@
+# Public Pool Helm chart (ADR-0010). Released charts carry
+# version and appVersion from the git tag, and pin the hub and agent images by
+# digest in their default values.
+apiVersion: v2
+name: public-pool
+description: >-
+  Public Pool: connect Kubernetes clusters in different places into one pool
+  and run remote workloads on them, with OIDC sign-in deciding who can use what.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+# TODO(ADR-0010): settle the minimum supported Kubernetes version. Features we
+# want (e.g. supplementalGroupsPolicy) depend on it; preflight checks at runtime.
+kubeVersion: ">=1.31.0-0"
+home: https://github.com/Gin-G/public-pool
+sources:
+  - https://github.com/Gin-G/public-pool
+keywords: [multi-cluster, federation, oidc, remote-workloads, interactive, sessions, code-server, desktop]
+maintainers:
+  - name: Public Pool maintainers
+    url: https://github.com/Gin-G/public-pool
+
+# Optional bundled dependencies. ALL are off by default (brownfield-safe) and
+# only turned on by values-fresh.yaml or an explicit `dependencies.<x>.install`.
+# Subchart values go under the alias key at the top level of your values file.
+# Versions were current on 2026-11-16. TODO(verify): bump to the current release
+# before each chart release, and keep Chart.lock committed.
+dependencies:
+  - name: cert-manager
+    alias: certManager
+    version: v1.21.3
+    repository: https://charts.jetstack.io
+    condition: dependencies.certManager.install
+  - name: traefik
+    alias: traefik
+    version: 42.4.0
+    repository: https://traefik.github.io/charts
+    condition: dependencies.ingress.install
+  - name: kyverno
+    alias: kyverno
+    version: 3.10.0
+    repository: https://kyverno.github.io/kyverno/
+    condition: dependencies.kyverno.install
+  - name: cloudnative-pg
+    alias: cnpg
+    version: 0.29.1
+    repository: https://cloudnative-pg.github.io/charts
+    condition: dependencies.postgres.install

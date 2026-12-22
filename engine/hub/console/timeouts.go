@@ -9,7 +9,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/Gin-G/public-pool-src/engine/hub/limits"
+	"github.com/Gin-G/public-pool/engine/hub/limits"
 )
 
 // timeoutsView is the Session timeouts section of a Limits tab (ADR-0033):

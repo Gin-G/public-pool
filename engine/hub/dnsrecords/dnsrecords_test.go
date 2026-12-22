@@ -24,19 +24,19 @@ func TestSync(t *testing.T) {
 	sites := []string{"alpha", "beta"}
 	r := &Reconciler{
 		Client: client,
-		Config: Config{Enabled: true, Namespace: "rp", NamePrefix: "rp-hub-sessions-", RecordType: "CNAME",
+		Config: Config{Enabled: true, Namespace: "pp", NamePrefix: "pp-hub-sessions-", RecordType: "CNAME",
 			Targets: []string{"pool.example.org"}, TTL: 300,
 			ProviderSpecific: []Property{{Name: "external-dns.alpha.kubernetes.io/cloudflare-proxied", Value: "true"}}},
 		Sites:   func(context.Context) ([]string, error) { return slices.Clone(sites), nil },
 		HostFor: func(s string) string { return "pool-sessions-" + s + ".example.org" },
 		Log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
-	res := client.Resource(GVR).Namespace("rp")
+	res := client.Resource(GVR).Namespace("pp")
 
 	// Someone else's DNSEndpoint in the namespace is never touched.
 	other := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "externaldns.k8s.io/v1alpha1", "kind": "DNSEndpoint",
-		"metadata": map[string]any{"name": "theirs", "namespace": "rp"},
+		"metadata": map[string]any{"name": "theirs", "namespace": "pp"},
 		"spec":     map[string]any{"endpoints": []any{}},
 	}}
 	if _, err := res.Create(ctx, other, metav1.CreateOptions{}); err != nil {
@@ -47,7 +47,7 @@ func TestSync(t *testing.T) {
 	if err != nil || len(changed) != 2 {
 		t.Fatalf("first sync: %v %v", changed, err)
 	}
-	o, err := res.Get(ctx, "rp-hub-sessions-alpha", metav1.GetOptions{})
+	o, err := res.Get(ctx, "pp-hub-sessions-alpha", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,14 +66,14 @@ func TestSync(t *testing.T) {
 	if _, err := res.Update(ctx, o, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := r.Sync(ctx); err != nil || !slices.Equal(changed, []string{"~rp-hub-sessions-alpha"}) {
+	if changed, err := r.Sync(ctx); err != nil || !slices.Equal(changed, []string{"~pp-hub-sessions-alpha"}) {
 		t.Fatalf("restore: %v %v", changed, err)
 	}
 
 	// A site that leaves loses its record; a new one gets one.
 	sites = []string{"beta", "gamma"}
 	changed, err = r.Sync(ctx)
-	if err != nil || !slices.Equal(changed, []string{"-rp-hub-sessions-alpha", "+rp-hub-sessions-gamma"}) {
+	if err != nil || !slices.Equal(changed, []string{"-pp-hub-sessions-alpha", "+pp-hub-sessions-gamma"}) {
 		t.Fatalf("leave/join: %v %v", changed, err)
 	}
 	if _, err := res.Get(ctx, "theirs", metav1.GetOptions{}); err != nil {
@@ -82,14 +82,14 @@ func TestSync(t *testing.T) {
 }
 
 func TestCheck(t *testing.T) {
-	ok := Config{Enabled: true, Namespace: "rp", NamePrefix: "x-", RecordType: "CNAME", Targets: []string{"pool.example.org"}}
+	ok := Config{Enabled: true, Namespace: "pp", NamePrefix: "x-", RecordType: "CNAME", Targets: []string{"pool.example.org"}}
 	if err := ok.Check(); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []Config{
-		{Enabled: true, Namespace: "rp", NamePrefix: "x-", RecordType: "TXT", Targets: []string{"a"}},
-		{Enabled: true, Namespace: "rp", NamePrefix: "x-", RecordType: "CNAME", Targets: []string{"a", "b"}},
-		{Enabled: true, Namespace: "rp", NamePrefix: "x-", RecordType: "A"},
+		{Enabled: true, Namespace: "pp", NamePrefix: "x-", RecordType: "TXT", Targets: []string{"a"}},
+		{Enabled: true, Namespace: "pp", NamePrefix: "x-", RecordType: "CNAME", Targets: []string{"a", "b"}},
+		{Enabled: true, Namespace: "pp", NamePrefix: "x-", RecordType: "A"},
 		{Enabled: true, RecordType: "A", Targets: []string{"203.0.113.1"}},
 	} {
 		if c.Check() == nil {

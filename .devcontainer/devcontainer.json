@@ -2,9 +2,9 @@
 // with the codespace, so there's a cluster to work with right away, and
 // Claude Code is installed.
 //
-// - k3s: cluster "rp", kubectl context k3d-rp (deploy/codespaces/start-k3s.sh,
+// - k3s: cluster "pp", kubectl context k3d-pp (deploy/codespaces/start-k3s.sh,
 //   every start). The agent image is built from this checkout.
-// - A Public Pool site that joins your hub: set the RP_HUB_URL Codespaces
+// - A Public Pool site that joins your hub: set the PP_HUB_URL Codespaces
 //   secret (the hub's agent URL, e.g. https://pool-agents.example.org); the
 //   site is installed on create, or later with deploy/codespaces/setup.sh.
 //   Then deploy/codespaces/join.sh shows the join code to confirm at /join.
@@ -14,13 +14,13 @@
 //   Never put a key in this file. Its settings live in a volume, so they
 //   survive rebuilds.
 //
-// Codespaces secrets read here: RP_HUB_URL, RP_TRUST_ISSUER and
-// RP_TRUST_AUDIENCE (the hub's identity provider and client ID, ADR-0023);
-// optionally RP_HUB_FINGERPRINT
+// Codespaces secrets read here: PP_HUB_URL, PP_TRUST_ISSUER and
+// PP_TRUST_AUDIENCE (the hub's identity provider and client ID, ADR-0023);
+// optionally PP_HUB_FINGERPRINT
 // (the hub's recovery key fingerprint, shown with your invitation) and
-// RP_IDENTITY_MAP (a StaticIdentityMap; default: automatic uids).
+// PP_IDENTITY_MAP (a StaticIdentityMap; default: automatic uids).
 // The site is the released chart at deploy/codespaces/chart-version (the
-// release workflow keeps it current); RP_CHART_SOURCE=checkout builds this
+// release workflow keeps it current); PP_CHART_SOURCE=checkout builds this
 // checkout instead.
 {
   "name": "public-pool",
@@ -46,7 +46,7 @@
   },
   "remoteUser": "vscode",
   "remoteEnv": {
-    "RP_K3S_VERSION": "v1.35.8-k3s1"
+    "PP_K3S_VERSION": "v1.35.8-k3s1"
   },
   "containerEnv": {
     "CLAUDE_CONFIG_DIR": "/home/vscode/.claude"
@@ -54,7 +54,7 @@
   "mounts": [
     "source=claude-code-config-${devcontainerId},target=/home/vscode/.claude,type=volume"
   ],
-  "postCreateCommand": "git submodule update --init && sudo chown -R vscode:vscode /home/vscode/.claude && bash deploy/codespaces/setup.sh",
+  "postCreateCommand": "sudo chown -R vscode:vscode /home/vscode/.claude && bash deploy/codespaces/setup.sh",
   "postStartCommand": "bash deploy/codespaces/start-k3s.sh",
   "customizations": {
     "codespaces": {

@@ -11,7 +11,7 @@
 //     hosting requests, invitations, join requests, sites, and alerts.
 //
 // Sign-in is OIDC only (authorization code + PKCE) against the pool's identity
-// provider (CILogon in production, Dex locally), ADR-0014. Operator actions and
+// provider (any OIDC provider; Dex locally), ADR-0014. Operator actions and
 // confirming a cluster need a sign-in from the last 15 minutes (ADR-0012
 // "fresh login").
 //
@@ -44,27 +44,27 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/oauth2"
-	"golang.org/x/time/rate"
 	"k8s.io/apimachinery/pkg/api/resource"
 
-	"github.com/Gin-G/public-pool-src/engine/api"
-	"github.com/Gin-G/public-pool-src/engine/hub/access"
-	"github.com/Gin-G/public-pool-src/engine/hub/enrollment"
-	"github.com/Gin-G/public-pool-src/engine/hub/limits"
-	"github.com/Gin-G/public-pool-src/engine/hub/mail"
-	"github.com/Gin-G/public-pool-src/engine/hub/maintenance"
-	"github.com/Gin-G/public-pool-src/engine/hub/store"
-	"github.com/Gin-G/public-pool-src/engine/hub/templates"
-	"github.com/Gin-G/public-pool-src/engine/hub/tunnel"
-	"github.com/Gin-G/public-pool-src/engine/hub/workorders"
+	"github.com/Gin-G/public-pool/engine/api"
+	"github.com/Gin-G/public-pool/engine/hub/access"
+	"github.com/Gin-G/public-pool/engine/hub/enrollment"
+	"github.com/Gin-G/public-pool/engine/hub/homestore"
+	"github.com/Gin-G/public-pool/engine/hub/limits"
+	"github.com/Gin-G/public-pool/engine/hub/mail"
+	"github.com/Gin-G/public-pool/engine/hub/maintenance"
+	"github.com/Gin-G/public-pool/engine/hub/store"
+	"github.com/Gin-G/public-pool/engine/hub/templates"
+	"github.com/Gin-G/public-pool/engine/hub/tunnel"
+	"github.com/Gin-G/public-pool/engine/hub/workorders"
 )
 
 //go:embed templates/*.html static/*
 var assets embed.FS
 
 const (
-	sessionCookie = "__Host-rp_session"
-	loginCookie   = "__Host-rp_login"
+	sessionCookie = "__Host-pp_session"
+	loginCookie   = "__Host-pp_login"
 )
 
 type Config struct {
@@ -111,18 +111,17 @@ type Config struct {
 const DefaultIdleTimeout = time.Hour
 
 type Console struct {
-	cfg    Config
-	svc    *enrollment.Service
-	access *access.Service
-	store  *store.Store
-	log    *slog.Logger
-	tmpl   map[string]*template.Template
+	cfg       Config
+	svc       *enrollment.Service
+	access    *access.Service
+	homeFiles *homestore.Service
+	store     *store.Store
+	log       *slog.Logger
+	tmpl      map[string]*template.Template
 
 	mu       sync.Mutex
 	provider *oidc.Provider
-	// codeTries limits device-code lookups per person.
-	codeTries map[string]*rate.Limiter
-	styleURL  string
+	styleURL string
 }
 
 func New(cfg Config, svc *enrollment.Service, st *store.Store, log *slog.Logger) (*Console, error) {
@@ -157,7 +156,7 @@ func New(cfg Config, svc *enrollment.Service, st *store.Store, log *slog.Logger)
 	if cfg.Maintenance == nil {
 		cfg.Maintenance = &maintenance.Service{Store: st, Orders: cfg.Orders}
 	}
-	c := &Console{cfg: cfg, svc: svc, access: cfg.Access, store: st, log: log, tmpl: map[string]*template.Template{}}
+	c := &Console{cfg: cfg, svc: svc, access: cfg.Access, homeFiles: &homestore.Service{Store: st}, store: st, log: log, tmpl: map[string]*template.Template{}}
 	css, err := fs.ReadFile(assets, "static/style.css")
 	if err != nil {
 		return nil, err
@@ -170,6 +169,7 @@ func New(cfg Config, svc *enrollment.Service, st *store.Store, log *slog.Logger)
 		"hubName":   func() string { return c.cfg.DisplayName },
 		"has":       func(list []string, s string) bool { return slices.Contains(list, s) },
 		"hasPrefix": strings.HasPrefix,
+		"approvals": access.Summary, // what a list of approvals allows, in words
 		// Session timeouts (ADR-0033): a duration; one that may be unset.
 		"timeout":    limits.Format,
 		"timeoutPtr": limits.FormatPtr,
@@ -216,7 +216,7 @@ func New(cfg Config, svc *enrollment.Service, st *store.Store, log *slog.Logger)
 			return s
 		},
 		"freshWindow": func() string { return freshWindow(c.cfg.FreshLogin) }}
-	for _, page := range []string{"dashboard", "request", "invitation", "my", "join", "confirm", "message", "site", "person"} {
+	for _, page := range []string{"dashboard", "request", "invitation", "my", "join", "confirm", "message", "site", "person", "settings"} {
 		t, err := template.New("layout.html").Funcs(funcs).ParseFS(assets, "templates/layout.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, err
@@ -257,6 +257,8 @@ func (c *Console) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /requests/{id}/approve", c.fresh(c.operatorForm, c.approve))
 	mux.HandleFunc("POST /requests/{id}/reject", c.fresh(c.operatorForm, c.reject))
 
+	// The files everyone keeps for their sessions (ADR-0039).
+	c.registerSettings(mux)
 	// People and site access (ADR-0017).
 	c.registerPeople(mux)
 	// What sites host, and the pool's bans (ADR-0034).
@@ -574,9 +576,17 @@ func (c *Console) operator(h handler) http.HandlerFunc {
 }
 
 // form is signedIn plus CSRF and same-origin checks, for POSTs that change state.
-func (c *Console) form(h handler) http.HandlerFunc {
+func (c *Console) form(h handler) http.HandlerFunc { return c.bigForm(16<<10, h) }
+
+// bigForm is form for bodies of up to max bytes.
+func (c *Console) bigForm(max int64, h handler) http.HandlerFunc {
 	return c.signedIn(func(w http.ResponseWriter, r *http.Request, s *Session) {
-		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+		r.Body = http.MaxBytesReader(w, r.Body, max)
+		var tooBig *http.MaxBytesError
+		if errors.As(r.ParseForm(), &tooBig) {
+			c.message(w, http.StatusRequestEntityTooLarge, "Too much to save", "That's more than this form takes. Nothing was saved: go back, and shorten it.", nil)
+			return
+		}
 		if !c.csrfOK(r, s) {
 			c.message(w, http.StatusForbidden, "Request refused", "The form was stale or came from another site. Reload the page and try again.", nil)
 			return
@@ -913,13 +923,14 @@ type myData struct {
 	// NoOperators: the hub has no pool operators yet (first install).
 	NoOperators bool
 
-	// ADR-0017: where this person may launch, the sites they could ask to
-	// use, their own access requests, and requests waiting on them as a site admin.
+	// Where this person has access (ADR-0017), what they could ask for
+	// (ADR-0037), their own access requests, and requests waiting on them as
+	// a site admin.
 	LaunchSites []string
 	AdminSites  []string
 	// Tiles: the sites they look after, as on the Pool tab.
 	Tiles          []siteTile
-	OtherSites     []string
+	Askable        []askSite
 	AccessRequests []access.Request // their own, newest first
 	AdminWaiting   []access.Request // pending, at sites they're an admin of
 	Suspended      bool
@@ -953,30 +964,18 @@ func (c *Console) my(w http.ResponseWriter, r *http.Request, s *Session) {
 		d.NoOperators = n == 0
 	}
 	d.LaunchSites, d.AdminSites = s.Roles.LaunchSites(), s.Roles.AdminSites
-	var active []string
-	if err == nil {
-		active, err = c.access.ActiveSites(ctx)
-	}
 	if err == nil {
 		d.AccessRequests, err = c.access.ListRequests(ctx, access.RequestFilter{Sub: s.Sub, Limit: 25})
 	}
 	if err == nil && len(d.AdminSites) > 0 {
 		d.AdminWaiting, err = c.access.ListRequests(ctx, access.RequestFilter{Sites: d.AdminSites, Pending: true})
 	}
+	if err == nil {
+		d.Askable, err = c.askable(ctx, s, d.AccessRequests, r.URL.Query().Get("ask"))
+	}
 	if err != nil {
 		c.internal(w, "my", err)
 		return
-	}
-	asked := map[string]bool{}
-	for _, q := range d.AccessRequests {
-		if q.State == "pending" {
-			asked[q.Site] = true
-		}
-	}
-	for _, name := range active {
-		if !slices.Contains(d.LaunchSites, name) && !asked[name] {
-			d.OtherSites = append(d.OtherSites, name)
-		}
 	}
 	now := time.Now()
 	for _, i := range invs {
@@ -1065,7 +1064,7 @@ type confirmData struct {
 
 func (c *Console) joinLookup(w http.ResponseWriter, r *http.Request, s *Session) {
 	code := r.FormValue("code")
-	if !c.allowCode(s.Sub) {
+	if !c.allowCode(r.Context(), s.Sub) {
 		c.render(w, http.StatusTooManyRequests, "join", page{Session: s, Title: "Confirm a cluster",
 			Error: "Too many codes tried. Wait a few minutes, then try again.", Data: map[string]any{"Code": code}})
 		return
@@ -1089,7 +1088,7 @@ func (c *Console) joinLookup(w http.ResponseWriter, r *http.Request, s *Session)
 func (c *Console) joinConfirm(w http.ResponseWriter, r *http.Request, s *Session) {
 	// The same budget as looking a code up: guessing codes here is no
 	// cheaper (ADR-0028 §6).
-	if !c.allowCode(s.Sub) {
+	if !c.allowCode(r.Context(), s.Sub) {
 		c.messageLink(w, http.StatusTooManyRequests, "Too many tries", "Wait a minute, then enter the code again.", "/join", "Enter a code")
 		return
 	}
@@ -1109,30 +1108,12 @@ func (c *Console) joinConfirm(w http.ResponseWriter, r *http.Request, s *Session
 }
 
 // allowCode limits code lookups per person: 10, then one a minute.
-func (c *Console) allowCode(sub string) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.codeTries == nil {
-		c.codeTries = map[string]*rate.Limiter{}
+func (c *Console) allowCode(ctx context.Context, sub string) bool {
+	ok, err := c.store.Allow(ctx, "code", sub, 10, time.Minute)
+	if err != nil {
+		c.log.Error("code rate limit", "err", err)
 	}
-	l, ok := c.codeTries[sub]
-	if !ok && len(c.codeTries) >= 10000 {
-		// Full: forget people whose budget has refilled (idle); never reset
-		// everyone, which would give a guesser a fresh budget.
-		for k, v := range c.codeTries {
-			if v.Tokens() >= 10 {
-				delete(c.codeTries, k)
-			}
-		}
-		if len(c.codeTries) >= 10000 {
-			return false
-		}
-	}
-	if !ok {
-		l = rate.NewLimiter(rate.Every(time.Minute), 10)
-		c.codeTries[sub] = l
-	}
-	return l.Allow()
+	return ok
 }
 
 // --- operator actions -------------------------------------------------------

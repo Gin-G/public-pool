@@ -3,7 +3,7 @@
 [project]
 name = "public-pool-services"
 version = "0.1.0.dev0"
-description = "Public Pool hub product services: auth, datasets, sessions, environments"
+description = "Public Pool hub product services: launch pages and sessions API"
 license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = [

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package metrics is the Prometheus plumbing shared by the engine's
-// processes (install/docs/metrics.md): one registry per process with the Go runtime,
+// processes (docs/metrics.md): one registry per process with the Go runtime,
 // process and build-info metrics, the /metrics handler, and HTTP
 // instrumentation for the listeners.
 //

@@ -25,7 +25,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 
-	"github.com/Gin-G/public-pool-src/engine/config"
+	"github.com/Gin-G/public-pool/engine/config"
 )
 
 // GVR is ExternalDNS's DNSEndpoint resource (its CRD source).

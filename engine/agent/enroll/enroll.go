@@ -1,7 +1,7 @@
 // Copyright Public Pool contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// Package enroll is the agent side of joining a pool (install/docs/site-enrollment.md,
+// Package enroll is the agent side of joining a pool (docs/site-enrollment.md,
 // ADR-0014): generate the site key, run preflight, get a short code from the
 // hub, log it for the site admin to confirm in the hub console, and wait for
 // the pool operator's decision.
@@ -35,9 +35,9 @@ import (
 
 	jose "github.com/go-jose/go-jose/v4"
 
-	"github.com/Gin-G/public-pool-src/engine/api"
-	"github.com/Gin-G/public-pool-src/engine/keys"
-	"github.com/Gin-G/public-pool-src/engine/proof"
+	"github.com/Gin-G/public-pool/engine/api"
+	"github.com/Gin-G/public-pool/engine/keys"
+	"github.com/Gin-G/public-pool/engine/proof"
 )
 
 // Keys in the credential Secret.

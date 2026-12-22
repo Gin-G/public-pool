@@ -9,7 +9,7 @@
 
 <section>
   <h2>Access at each site</h2>
-  <p class="hint"><strong>Site user</strong>: may launch sessions there, with the templates and sizes the site offers. <strong>Site admin</strong>: may also decide who else may, and set the site's limits, sizes and templates. A site can have any number of admins.{{if .Person.Operator}} As a hub operator they may launch at every site anyway, unless a site's admin removed them.{{end}}</p>
+  <p class="hint"><strong>Site user</strong>: may launch the apps there, at the sizes, that the site's admins approve. <strong>Site admin</strong>: may launch anything there, approve others, and set the site's limits, sizes and templates. A site can have any number of admins.{{if .Person.Operator}} As a hub operator they may launch at every site anyway, unless a site's admin removed them.{{end}}</p>
   {{with .Sites}}
   <table>
     <tr><th>Site</th><th>Now</th><th>Change to</th></tr>
@@ -25,7 +25,7 @@
           <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="sub" value="{{$sub}}"><input type="hidden" name="site" value="{{.Site.Name}}">
           <select name="role" aria-label="Access at {{.Site.Name}}">
             <option value=""{{if not .Role}} selected{{end}}>No access</option>
-            <option value="user"{{if eq .Role "user"}} selected{{end}}>Site user (may launch)</option>
+            <option value="user"{{if eq .Role "user"}} selected{{end}}>Site user (launches what's approved)</option>
             <option value="admin"{{if eq .Role "admin"}} selected{{end}}>Site admin</option>
           </select>
           <button type="submit" class="secondary">Save</button>

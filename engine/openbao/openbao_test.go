@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Gin-G/public-pool-src/engine/keys"
-	"github.com/Gin-G/public-pool-src/engine/orderjws"
+	"github.com/Gin-G/public-pool/engine/keys"
+	"github.com/Gin-G/public-pool/engine/orderjws"
 )
 
 // fakeBao plays OpenBao: Kubernetes/JWT login and a Transit ed25519 key.
@@ -47,7 +47,7 @@ func (f *fakeBao) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/v1/auth/kubernetes/login":
 		var in struct{ Role, JWT string }
 		_ = json.NewDecoder(r.Body).Decode(&in)
-		if in.Role != "rp-hub" || in.JWT != "sa-token" {
+		if in.Role != "pp-hub" || in.JWT != "sa-token" {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
@@ -85,8 +85,8 @@ func newTransit(t *testing.T, f *fakeBao) *Transit {
 	t.Cleanup(srv.Close)
 	tok := filepath.Join(t.TempDir(), "token")
 	_ = os.WriteFile(tok, []byte("sa-token\n"), 0o600)
-	tr, err := New(Config{Address: strings.Replace(srv.URL, "127.0.0.1", "rp-openbao.public-pool.svc", 1), Key: "hub-signing",
-		AuthMount: "kubernetes", Role: "rp-hub", TokenFile: tok}, srv.Client())
+	tr, err := New(Config{Address: strings.Replace(srv.URL, "127.0.0.1", "pp-openbao.public-pool.svc", 1), Key: "hub-signing",
+		AuthMount: "kubernetes", Role: "pp-hub", TokenFile: tok}, srv.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,12 +150,12 @@ func TestConfig(t *testing.T) {
 	base := Config{Key: "k", AuthMount: "jwt", Role: "r", TokenFile: "/t"}
 	for addr, ok := range map[string]bool{
 		"https://bao.example.edu":                              true,
-		"http://rp-openbao.public-pool.svc:8200":               true,
+		"http://pp-openbao.public-pool.svc:8200":               true,
 		"http://bao.example.edu:8200":                          false,
 		"http://x.svc.evil.example:8200":                       false, // ADR-0027 §3: look-alikes
-		"http://rp-openbao.svc:8200":                           false,
+		"http://pp-openbao.svc:8200":                           false,
 		"http://10.43.0.10:8200":                               false,
-		"http://rp-openbao.public-pool.svc.cluster.local:8200": true,
+		"http://pp-openbao.public-pool.svc.cluster.local:8200": true,
 		"ftp://x": false,
 	} {
 		c := base

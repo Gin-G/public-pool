@@ -1,6 +1,7 @@
 # ADR-0009: Future launch backends: Coder and Open OnDemand adapters
 
-- **Status:** Proposed (only the `native` backend is in scope until Phase 4)
+- **Status:** Withdrawn (2026-12-22). The project lead: "We don't need the
+  coder and Open OnDemand backends." `native` is the only backend.
 - **Date:** 2026-11-16
 - **Related:** docs/sessions.md, docs/roadmap.md, ADR-0003, ADR-0004, threat model T-1
 

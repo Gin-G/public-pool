@@ -13,24 +13,25 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
 
-	engineconfig "github.com/Gin-G/public-pool-src/engine/config"
+	engineconfig "github.com/Gin-G/public-pool/engine/config"
+	"github.com/Gin-G/public-pool/engine/homefiles"
 )
 
 // TestFenceFixtures writes, as YAML, exactly what the agent creates for a
 // session (namespace, binding, quota, NetworkPolicy, pods with and without a
 // GPU, Service), so deploy/k3s-local/fence.sh can check the chart's admission
 // fence admits them on a real API server and refuses every variation that
-// escapes (ADR-0028 §2). Runs only with RP_FENCE_FIXTURES=<dir>. The settings
+// escapes (ADR-0028 §2). Runs only with PP_FENCE_FIXTURES=<dir>. The settings
 // match deploy/k3s-local/fence-values.yaml.
 func TestFenceFixtures(t *testing.T) {
-	dir := os.Getenv("RP_FENCE_FIXTURES")
+	dir := os.Getenv("PP_FENCE_FIXTURES")
 	if dir == "" {
-		t.Skip("RP_FENCE_FIXTURES not set")
+		t.Skip("PP_FENCE_FIXTURES not set")
 	}
 	b, kube := backend(t)
 	ctx := context.Background()
-	b.SessionClusterRole, b.AgentSA = "rp-public-pool-session", "rp-public-pool-agent"
-	b.AgentPodLabels = map[string]string{"app.kubernetes.io/component": "agent", "app.kubernetes.io/instance": "rp"}
+	b.SessionClusterRole, b.AgentSA = "pp-public-pool-session", "pp-public-pool-agent"
+	b.AgentPodLabels = map[string]string{"app.kubernetes.io/component": "agent", "app.kubernetes.io/instance": "pp"}
 	b.Network.AllowedNetworks = []engineconfig.AllowedNetwork{{Name: "login", CIDR: "128.117.0.0/24", Ports: []engineconfig.NetworkPort{{Port: 22}}}}
 	b.Network.HubAllowedWithin = []string{"140.172.0.0/16"}
 	b.Sessions.MaxLifetime = "3d"
@@ -41,13 +42,14 @@ func TestFenceFixtures(t *testing.T) {
 		GPUResources: []string{"nvidia.com/gpu"}, NodeSelectorKeys: []string{"nvidia.com/gpu.product"}}
 	gpu := &engineconfig.Flavor{Name: "gpu", CPU: "4", Memory: "16Gi", EphemeralStorage: "20Gi",
 		GPU: engineconfig.GPU{Count: 1, ResourceName: "nvidia.com/gpu"}, NodeSelector: map[string]string{"nvidia.com/gpu.product": "A100"}}
-	const ns = "rp-s-jane"
+	const ns = "pp-s-jane"
 	for _, c := range []struct {
 		file, route string
 		size        *engineconfig.Flavor
 	}{{"pod", "cpucpucpucpucpuc", nil}, {"pod-gpu", "gpugpugpugpugpug", gpu}} {
 		markReady(t, kube, ns, "s-"+c.route)
-		if st := b.Handle(ctx, order("session.v1", c.route, "jane-sub", SessionPayload{Template: jupyter, Size: c.size})); st.State != "running" {
+		if st := b.Handle(ctx, order("session.v1", c.route, "jane-sub", SessionPayload{Template: jupyter, Size: c.size,
+			Files: []homefiles.File{{Path: ".bashrc", Content: "alias ll='ls -l'\n"}}})); st.State != "running" {
 			t.Fatalf("%+v", st)
 		}
 		p, _ := kube.CoreV1().Pods(ns).Get(ctx, "s-"+c.route, metav1.GetOptions{})

@@ -27,8 +27,8 @@ for t in "$@"; do
   [[ "$t" != latest ]] || { echo "the tag 'latest' is not allowed" >&2; exit 2; }
 done
 
-docker buildx inspect rp-builder >/dev/null 2>&1 || docker buildx create --use --name rp-builder >/dev/null
-docker buildx use rp-builder
+docker buildx inspect pp-builder >/dev/null 2>&1 || docker buildx create --use --name pp-builder >/dev/null
+docker buildx use pp-builder
 
 : > "$out"
 for component in hub agent services desktop; do
@@ -43,7 +43,7 @@ for component in hub agent services desktop; do
   docker buildx build --platform linux/amd64,linux/arm64 \
     --file "${dockerfile}" \
     --build-arg "VERSION=${version}" \
-    --label "org.opencontainers.image.source=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-Gin-G/public-pool-src}" \
+    --label "org.opencontainers.image.source=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-Gin-G/public-pool}" \
     --label "org.opencontainers.image.revision=${GITHUB_SHA:-$(git rev-parse HEAD)}" \
     --label "org.opencontainers.image.version=${version}" \
     --metadata-file "$meta" \

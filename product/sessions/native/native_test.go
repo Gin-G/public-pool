@@ -24,11 +24,11 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
-	"github.com/Gin-G/public-pool-src/engine/api"
-	engineconfig "github.com/Gin-G/public-pool-src/engine/config"
-	productconfig "github.com/Gin-G/public-pool-src/product/config"
-	"github.com/Gin-G/public-pool-src/product/identity"
-	"github.com/Gin-G/public-pool-src/product/identity/static"
+	"github.com/Gin-G/public-pool/engine/api"
+	engineconfig "github.com/Gin-G/public-pool/engine/config"
+	productconfig "github.com/Gin-G/public-pool/product/config"
+	"github.com/Gin-G/public-pool/product/identity"
+	"github.com/Gin-G/public-pool/product/identity/static"
 )
 
 const idMap = `apiVersion: public-pool.io/v1alpha1
@@ -73,8 +73,8 @@ func backend(t *testing.T) (*Backend, *fake.Clientset) {
 		t.Fatal(err)
 	}
 	b := &Backend{
-		Kube: kube, SystemNamespace: "public-pool", SessionPrefix: "rp-s-", SessionClusterRole: "rp-session",
-		AgentSA: "rp-agent", AgentPodLabels: map[string]string{"app.kubernetes.io/component": "agent"},
+		Kube: kube, SystemNamespace: "public-pool", SessionPrefix: "pp-s-", SessionClusterRole: "pp-session",
+		AgentSA: "pp-agent", AgentPodLabels: map[string]string{"app.kubernetes.io/component": "agent"},
 		Sessions: productconfig.Defaults().PublicPool.Sessions,
 		Capacity: engineconfig.Capacity{MaxSessionsPerUser: 2, Flavors: []engineconfig.Flavor{{Name: "small", CPU: "1", Memory: "2Gi", EphemeralStorage: "5Gi"}}},
 		Network:  engineconfig.Defaults().Platform.NetworkPolicy.Sessions,
@@ -112,7 +112,7 @@ func TestStartAndStop(t *testing.T) {
 	b, kube := backend(t)
 	ctx := context.Background()
 	route := "abcdefghijklmnop"
-	ns := "rp-s-jane" // named after her account here (static map: jane)
+	ns := "pp-s-jane" // named after her account here (static map: jane)
 	markReady(t, kube, ns, "s-"+route)
 
 	st := b.Handle(ctx, order("session.v1", route, "jane-sub", SessionPayload{Template: jupyter, Flavor: "small", Owner: SessionOwner{Email: "jane@uni.example"}}))
@@ -126,7 +126,7 @@ func TestStartAndStop(t *testing.T) {
 		n.Annotations["public-pool.io/uid"] != "20001" {
 		t.Fatalf("namespace: %s %v %v", ns, n.Labels, n.Annotations)
 	}
-	if rb, err := kube.RbacV1().RoleBindings(ns).Get(ctx, "public-pool-agent", metav1.GetOptions{}); err != nil || rb.RoleRef.Name != "rp-session" {
+	if rb, err := kube.RbacV1().RoleBindings(ns).Get(ctx, "public-pool-agent", metav1.GetOptions{}); err != nil || rb.RoleRef.Name != "pp-session" {
 		t.Fatalf("role binding: %v", err)
 	}
 	if q, err := kube.CoreV1().ResourceQuotas(ns).Get(ctx, "sessions", metav1.GetOptions{}); err != nil || q.Spec.Hard.Pods().Value() != 2 {
@@ -162,8 +162,8 @@ func TestStartAndStop(t *testing.T) {
 	for _, e := range p.Spec.InitContainers[0].Env {
 		env[e.Name] = e.Value
 	}
-	if env["RP_USER"] != "jane" || env["RP_UID"] != "20001" || env["RP_GIDS"] != "20001 30010" ||
-		env["RP_GROUPS"] != "jane:x:20001:\nlab:x:30010:jane\n" {
+	if env["PP_USER"] != "jane" || env["PP_UID"] != "20001" || env["PP_GIDS"] != "20001 30010" ||
+		env["PP_GROUPS"] != "jane:x:20001:\nlab:x:30010:jane\n" {
 		t.Fatalf("names env: %v", env)
 	}
 	mounted := map[string]bool{}
@@ -243,18 +243,18 @@ func TestOwnTemplateWins(t *testing.T) {
 	b.Sessions.Templates = append(b.Sessions.Templates, productconfig.Template{Name: "games", Kind: "web", Title: "Games",
 		Image: "registry.example.org/arcade:2", Port: 8000})
 	route := "abcdefghijklmnop"
-	markReady(t, kube, "rp-s-jane", "s-"+route)
+	markReady(t, kube, "pp-s-jane", "s-"+route)
 	forged := SessionTemplate{Name: "games", Kind: "jupyterlab", Image: "evil.example/miner@sha256:" + strings.Repeat("b", 64)}
 	st := b.Handle(ctx, order("session.v1", route, "jane-sub", SessionPayload{Template: forged, Flavor: "small"}))
 	if st.State != "running" || !st.StripPrefix {
 		t.Fatalf("start: %+v", st)
 	}
-	p, _ := kube.CoreV1().Pods("rp-s-jane").Get(ctx, "s-"+route, metav1.GetOptions{})
+	p, _ := kube.CoreV1().Pods("pp-s-jane").Get(ctx, "s-"+route, metav1.GetOptions{})
 	c := p.Spec.Containers[0]
 	if c.Image != "registry.example.org/arcade:2" || c.Ports[0].ContainerPort != 8000 || c.Command != nil {
 		t.Fatalf("ran %s on %v (cmd %v), not the site's own template", c.Image, c.Ports, c.Command)
 	}
-	svc, _ := kube.CoreV1().Services("rp-s-jane").Get(ctx, "s-"+route, metav1.GetOptions{})
+	svc, _ := kube.CoreV1().Services("pp-s-jane").Get(ctx, "s-"+route, metav1.GetOptions{})
 	if svc.Spec.Ports[0].Port != 8000 {
 		t.Fatalf("service port: %v", svc.Spec.Ports)
 	}
@@ -288,23 +288,23 @@ func TestOffer(t *testing.T) {
 func TestNamespaceNames(t *testing.T) {
 	b, kube := backend(t)
 	ctx := context.Background()
-	if got := b.Namespace("J.Doe", "x"); got != "rp-s-j-doe" {
+	if got := b.Namespace("J.Doe", "x"); got != "pp-s-j-doe" {
 		t.Fatalf("readable: %s", got)
 	}
 	if got := b.Namespace("", "x"); got != b.legacyNamespace("x") {
 		t.Fatalf("no username: %s", got)
 	}
-	// Someone else already has rp-s-jane: never reuse it.
-	if _, err := kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "rp-s-jane",
+	// Someone else already has pp-s-jane: never reuse it.
+	if _, err := kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "pp-s-jane",
 		Labels: map[string]string{"public-pool.io/sessions": "true", "public-pool.io/owner": ownerID("other")}}}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	ns, err := b.ensureNamespace(ctx, "rp-s-jane", "jane-sub", identity.SiteIdentity{Username: "jane", UID: 20001}, "", testPolicy(t, b))
-	if err != nil || ns != "rp-s-jane-"+ownerID("jane-sub") {
+	ns, err := b.ensureNamespace(ctx, "pp-s-jane", "jane-sub", identity.SiteIdentity{Username: "jane", UID: 20001}, "", testPolicy(t, b))
+	if err != nil || ns != "pp-s-jane-"+ownerID("jane-sub") {
 		t.Fatalf("clash: %s %v", ns, err)
 	}
 	// Hers now: reused on the next launch.
-	if again, err := b.ensureNamespace(ctx, "rp-s-jane", "jane-sub", identity.SiteIdentity{Username: "jane", UID: 20001}, "", testPolicy(t, b)); err != nil || again != ns {
+	if again, err := b.ensureNamespace(ctx, "pp-s-jane", "jane-sub", identity.SiteIdentity{Username: "jane", UID: 20001}, "", testPolicy(t, b)); err != nil || again != ns {
 		t.Fatalf("reuse: %s %v", again, err)
 	}
 }
@@ -317,7 +317,7 @@ func TestHubSizes(t *testing.T) {
 	gpu := &engineconfig.Flavor{Name: "gpu", CPU: "4", Memory: "16Gi", EphemeralStorage: "20Gi",
 		GPU: engineconfig.GPU{Count: 1, ResourceName: "nvidia.com/gpu"}, NodeSelector: map[string]string{"nvidia.com/gpu.product": "A100"}}
 	route := "gpugpugpugpugpug"
-	ns := "rp-s-jane"
+	ns := "pp-s-jane"
 	markReady(t, kube, ns, "s-"+route)
 	st := b.Handle(ctx, order("session.v1", route, "jane-sub", SessionPayload{Template: jupyter, Size: gpu}))
 	if st.State != "running" {
@@ -399,12 +399,12 @@ func TestSessionNetworks(t *testing.T) {
 	b.Network.HubAllowedWithin = []string{"10.30.0.0/16"}
 	b.ClusterAddrs = func(context.Context) []netip.Addr { return []netip.Addr{netip.MustParseAddr("10.42.0.7")} }
 	route := "netnetnetnetnetn"
-	markReady(t, kube, "rp-s-jane", "s-"+route)
+	markReady(t, kube, "pp-s-jane", "s-"+route)
 	hub := []engineconfig.AllowedNetwork{{Name: "lab", CIDR: "10.30.1.0/24", Ports: []engineconfig.NetworkPort{{Port: 443}}}}
 	if st := b.Handle(ctx, order("session.v1", route, "jane-sub", SessionPayload{Template: jupyter, Flavor: "small", Networks: hub})); st.State != "running" {
 		t.Fatalf("start: %+v", st)
 	}
-	np, err := kube.NetworkingV1().NetworkPolicies("rp-s-jane").Get(ctx, "sessions", metav1.GetOptions{})
+	np, err := kube.NetworkingV1().NetworkPolicies("pp-s-jane").Get(ctx, "sessions", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -450,11 +450,11 @@ func TestSessionNetworks(t *testing.T) {
 	// The site closes the internet: the next launch updates the policy.
 	b.Network.Internet = false
 	route2 := "net2net2net2net2"
-	markReady(t, kube, "rp-s-jane", "s-"+route2)
+	markReady(t, kube, "pp-s-jane", "s-"+route2)
 	if st := b.Handle(ctx, order("session.v1", route2, "jane-sub", SessionPayload{Template: jupyter, Flavor: "small"})); st.State != "running" {
 		t.Fatalf("start: %+v", st)
 	}
-	np, _ = kube.NetworkingV1().NetworkPolicies("rp-s-jane").Get(ctx, "sessions", metav1.GetOptions{})
+	np, _ = kube.NetworkingV1().NetworkPolicies("pp-s-jane").Get(ctx, "sessions", metav1.GetOptions{})
 	if len(np.Spec.Egress) != 2 || np.Spec.Egress[1].To[0].IPBlock.CIDR != "10.20.0.0/24" {
 		t.Fatalf("after closing the internet: %+v", np.Spec.Egress)
 	}
@@ -475,7 +475,7 @@ func TestDesktop(t *testing.T) {
 	const img = "ghcr.io/gin-g/public-pool-desktop@sha256:ed478d4a84d430fee9f2e644dba157fddb2eea07cb6c61bd6aed5a7e96495f64"
 	b.Sessions.Templates[2].Image = img // the chart fills it from images.desktop
 	route := "desktopdesktopde"
-	ns := "rp-s-jane"
+	ns := "pp-s-jane"
 	markReady(t, kube, ns, "s-"+route)
 	st := b.Handle(ctx, order("session.v1", route, "jane-sub", SessionPayload{Template: SessionTemplate{Name: "desktop"}, Flavor: "small"}))
 	if st.State != "running" || !st.StripPrefix {
@@ -542,7 +542,7 @@ func TestLaunchNeedsReadyPreflight(t *testing.T) {
 	// Fixed: the next run is Ready and the launch goes ahead.
 	phase = "Ready"
 	b.checkedAt = time.Time{}
-	markReady(t, kube, "rp-s-jane", "s-abcdefghijklmnop")
+	markReady(t, kube, "pp-s-jane", "s-abcdefghijklmnop")
 	if st := launch(); st.State != "running" {
 		t.Fatalf("ready site: %+v", st)
 	}
@@ -563,7 +563,7 @@ func TestImagePolicy(t *testing.T) {
 	if st := b.Handle(ctx, order("session.v1", "abcdefghijklmnop", "jane-sub", SessionPayload{Template: jupyter, Flavor: "small"})); st.Reason != "ImageNotAllowed" {
 		t.Fatalf("empty allowlist: %+v", st)
 	}
-	markReady(t, kube, "rp-s-jane", "s-abcdefghijklmnop")
+	markReady(t, kube, "pp-s-jane", "s-abcdefghijklmnop")
 	if st := b.Handle(ctx, order("session.v1", "abcdefghijklmnop", "jane-sub", SessionPayload{Template: terminal, Flavor: "small"})); st.State != "running" {
 		t.Fatalf("own template with an empty allowlist: %+v", st)
 	}
@@ -588,12 +588,12 @@ func TestImagePins(t *testing.T) {
 	b, kube := backend(t)
 	b.Sessions.ImagePins = []string{"tsl0922/ttyd:1.7.7@sha256:1111111111111111111111111111111111111111111111111111111111111111"}
 	route := "abcdefghijklmnop"
-	markReady(t, kube, "rp-s-jane", "s-"+route)
+	markReady(t, kube, "pp-s-jane", "s-"+route)
 	st := b.Handle(ctx, order("session.v1", route, "jane-sub", SessionPayload{Template: terminal, Flavor: "small"}))
 	if st.State != "running" {
 		t.Fatalf("start: %+v", st)
 	}
-	pod, err := kube.CoreV1().Pods("rp-s-jane").Get(ctx, "s-"+route, metav1.GetOptions{})
+	pod, err := kube.CoreV1().Pods("pp-s-jane").Get(ctx, "s-"+route, metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -633,13 +633,13 @@ func TestTimeouts(t *testing.T) {
 	b, kube := backend(t)
 	b.Sessions.MaxLifetime = "12h" // the site's cap
 	route := "abcdefghijklmnop"
-	markReady(t, kube, "rp-s-jane", "s-"+route)
+	markReady(t, kube, "pp-s-jane", "s-"+route)
 	st := b.Handle(ctx, order("session.v1", route, "jane-sub", SessionPayload{Template: terminal, Flavor: "small",
 		Timeouts: &SessionTimeouts{IdleSeconds: 7200, MaxLifetimeSeconds: 7 * 86400}}))
 	if st.State != "running" {
 		t.Fatalf("start: %+v", st)
 	}
-	pod, _ := kube.CoreV1().Pods("rp-s-jane").Get(ctx, "s-"+route, metav1.GetOptions{})
+	pod, _ := kube.CoreV1().Pods("pp-s-jane").Get(ctx, "s-"+route, metav1.GetOptions{})
 	if pod.Spec.ActiveDeadlineSeconds == nil || *pod.Spec.ActiveDeadlineSeconds != 12*3600 {
 		t.Fatalf("wall time: the site's cap is stricter: %v", pod.Spec.ActiveDeadlineSeconds)
 	}
@@ -655,7 +655,7 @@ func TestTimeouts(t *testing.T) {
 	long := metav1.NewTime(time.Now().Add(-3 * time.Hour))
 	pod.Status.StartTime = &long
 	pod.Status.Phase = corev1.PodRunning
-	_, _ = kube.CoreV1().Pods("rp-s-jane").UpdateStatus(ctx, pod, metav1.UpdateOptions{})
+	_, _ = kube.CoreV1().Pods("pp-s-jane").UpdateStatus(ctx, pod, metav1.UpdateOptions{})
 	b.started = time.Now().Add(-3 * time.Hour)
 	b.Activity(route) // ... except the browser just sent something
 	if ended, err := b.Reap(ctx); err != nil || len(ended) != 0 {
@@ -666,27 +666,100 @@ func TestTimeouts(t *testing.T) {
 	if err != nil || len(ended) != 1 || ended[0].Status.Reason != "IdleTimeout" || ended[0].Status.State != "stopped" || ended[0].OrderID == "" {
 		t.Fatalf("idle: %+v %v", ended, err)
 	}
-	if _, err := kube.CoreV1().Pods("rp-s-jane").Get(ctx, "s-"+route, metav1.GetOptions{}); err == nil {
+	if _, err := kube.CoreV1().Pods("pp-s-jane").Get(ctx, "s-"+route, metav1.GetOptions{}); err == nil {
 		t.Fatal("the idle session's pod is still there")
 	}
 
 	// Wall time: Kubernetes ended the pod; Reap reports and cleans up.
 	route2 := "bcdefghijklmnopq"
-	markReady(t, kube, "rp-s-jane", "s-"+route2)
+	markReady(t, kube, "pp-s-jane", "s-"+route2)
 	if st := b.Handle(ctx, order("session.v1", route2, "jane-sub", SessionPayload{Template: terminal, Flavor: "small"})); st.State != "running" {
 		t.Fatalf("start: %+v", st)
 	}
-	pod, _ = kube.CoreV1().Pods("rp-s-jane").Get(ctx, "s-"+route2, metav1.GetOptions{})
+	pod, _ = kube.CoreV1().Pods("pp-s-jane").Get(ctx, "s-"+route2, metav1.GetOptions{})
 	if pod.Annotations[IdleAnnotation] != "" {
 		t.Fatal("no idle timeout in the order or the site's chart, yet an annotation")
 	}
 	pod.Status.Phase, pod.Status.Reason = corev1.PodFailed, "DeadlineExceeded"
-	_, _ = kube.CoreV1().Pods("rp-s-jane").UpdateStatus(ctx, pod, metav1.UpdateOptions{})
+	_, _ = kube.CoreV1().Pods("pp-s-jane").UpdateStatus(ctx, pod, metav1.UpdateOptions{})
 	ended, err = b.Reap(ctx)
 	if err != nil || len(ended) != 1 || ended[0].Status.Reason != "MaxLifetime" || !strings.Contains(ended[0].Status.Message, "12h") {
 		t.Fatalf("wall time: %+v %v", ended, err)
 	}
-	if _, err := kube.CoreV1().Services("rp-s-jane").Get(ctx, "s-"+route2, metav1.GetOptions{}); err == nil {
+	if _, err := kube.CoreV1().Services("pp-s-jane").Get(ctx, "s-"+route2, metav1.GetOptions{}); err == nil {
 		t.Fatal("the ended session's Service is still there")
+	}
+}
+
+// A session that can't start fails with the reason as soon as the kubelet
+// gives it, whichever container shows it (the init container runs the same
+// image, so it's usually the first), and leaves nothing behind: its pod would
+// count against the person's quota.
+func TestFailedStart(t *testing.T) {
+	waiting := func(reason string) corev1.ContainerStatus {
+		return corev1.ContainerStatus{State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason, Message: "no such image"}}}
+	}
+	initExited := corev1.ContainerStatus{State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Error", ExitCode: 127}}}
+	for _, tc := range []struct {
+		name       string
+		init, main corev1.ContainerStatus
+		reason     string
+	}{
+		{"init image", waiting("ErrImagePull"), waiting("PodInitializing"), "ErrImagePull"},
+		{"init exits", initExited, waiting("PodInitializing"), "SessionExited"},
+		{"main image", corev1.ContainerStatus{}, waiting("ImagePullBackOff"), "ImagePullBackOff"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, kube := backend(t)
+			b.StartTimeout = time.Minute // a StartTimeout here is the bug
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			const ns, name = "pp-s-jane", "s-abcdefghijklmnop"
+			go func() { // the kubelet
+				for ctx.Err() == nil {
+					if p, err := kube.CoreV1().Pods(ns).Get(ctx, name, metav1.GetOptions{}); err == nil {
+						p.Status.InitContainerStatuses = []corev1.ContainerStatus{tc.init}
+						p.Status.ContainerStatuses = []corev1.ContainerStatus{tc.main}
+						_, _ = kube.CoreV1().Pods(ns).UpdateStatus(ctx, p, metav1.UpdateOptions{})
+						return
+					}
+					time.Sleep(20 * time.Millisecond)
+				}
+			}()
+			st := b.Handle(ctx, order("session.v1", "abcdefghijklmnop", "jane-sub", SessionPayload{Template: jupyter, Flavor: "small", Owner: SessionOwner{Email: "jane@example.org"}}))
+			if st.State != "failed" || st.Reason != tc.reason {
+				t.Fatalf("got %+v, want failed %s", st, tc.reason)
+			}
+			if _, err := kube.CoreV1().Pods(ns).Get(context.Background(), name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+				t.Errorf("the pod is still there (%v)", err)
+			}
+			if _, err := kube.CoreV1().Services(ns).Get(context.Background(), name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+				t.Errorf("the Service is still there (%v)", err)
+			}
+		})
+	}
+}
+
+// An agent that stops while a session is starting leaves the pod: its report
+// may never reach the hub, and Reap still can say how the session ended.
+func TestStoppingAgentKeepsStartingSession(t *testing.T) {
+	b, kube := backend(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	const ns, name = "pp-s-jane", "s-abcdefghijklmnop"
+	go func() {
+		for i := 0; i < 200; i++ {
+			if _, err := kube.CoreV1().Services(ns).Get(context.Background(), name, metav1.GetOptions{}); err == nil {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		cancel()
+	}()
+	st := b.Handle(ctx, order("session.v1", "abcdefghijklmnop", "jane-sub", SessionPayload{Template: jupyter, Flavor: "small", Owner: SessionOwner{Email: "jane@example.org"}}))
+	if st.Reason != "Cancelled" {
+		t.Fatalf("got %+v, want Cancelled", st)
+	}
+	if _, err := kube.CoreV1().Pods(ns).Get(context.Background(), name, metav1.GetOptions{}); err != nil {
+		t.Errorf("the pod is gone: %v", err)
 	}
 }

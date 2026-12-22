@@ -23,23 +23,22 @@ import (
 	apiextclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/Gin-G/public-pool-src/engine/agent/enroll"
-	"github.com/Gin-G/public-pool-src/engine/agent/orderauth"
-	"github.com/Gin-G/public-pool-src/engine/agent/preflight"
-	"github.com/Gin-G/public-pool-src/engine/agent/sitelink"
-	"github.com/Gin-G/public-pool-src/engine/api"
-	engineconfig "github.com/Gin-G/public-pool-src/engine/config"
-	"github.com/Gin-G/public-pool-src/engine/durations"
-	"github.com/Gin-G/public-pool-src/engine/httpclient"
-	"github.com/Gin-G/public-pool-src/engine/imageref"
-	"github.com/Gin-G/public-pool-src/engine/metrics"
-	"github.com/Gin-G/public-pool-src/engine/netguard"
-	"github.com/Gin-G/public-pool-src/engine/openbao"
-	productconfig "github.com/Gin-G/public-pool-src/product/config"
-	"github.com/Gin-G/public-pool-src/product/identity"
-	"github.com/Gin-G/public-pool-src/product/identity/allocate"
-	"github.com/Gin-G/public-pool-src/product/identity/static"
-	"github.com/Gin-G/public-pool-src/product/sessions/native"
+	"github.com/Gin-G/public-pool/engine/agent/enroll"
+	"github.com/Gin-G/public-pool/engine/agent/orderauth"
+	"github.com/Gin-G/public-pool/engine/agent/preflight"
+	"github.com/Gin-G/public-pool/engine/agent/sitelink"
+	"github.com/Gin-G/public-pool/engine/api"
+	engineconfig "github.com/Gin-G/public-pool/engine/config"
+	"github.com/Gin-G/public-pool/engine/durations"
+	"github.com/Gin-G/public-pool/engine/httpclient"
+	"github.com/Gin-G/public-pool/engine/metrics"
+	"github.com/Gin-G/public-pool/engine/netguard"
+	"github.com/Gin-G/public-pool/engine/openbao"
+	productconfig "github.com/Gin-G/public-pool/product/config"
+	"github.com/Gin-G/public-pool/product/identity"
+	"github.com/Gin-G/public-pool/product/identity/allocate"
+	"github.com/Gin-G/public-pool/product/identity/static"
+	"github.com/Gin-G/public-pool/product/sessions/native"
 )
 
 // version is set at build time (-ldflags "-X main.version=...").
@@ -60,7 +59,7 @@ func runJoin(args []string, stderr io.Writer, keepRunning bool) int {
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file (out of cluster)")
 	kubeContext := fs.String("context", "", "kubeconfig context (out of cluster)")
 	namespace := fs.String("namespace", "", "system namespace (default: namespaces.system; in cluster: the pod's namespace)")
-	metricsAddr := fs.String("metrics-addr", "", "serve Prometheus metrics and /healthz on this address, e.g. :9090 (install/docs/metrics.md); empty: off")
+	metricsAddr := fs.String("metrics-addr", "", "serve Prometheus metrics and /healthz on this address, e.g. :9090 (docs/metrics.md); empty: off")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -76,7 +75,7 @@ func runJoin(args []string, stderr io.Writer, keepRunning bool) int {
 		log.Error("values", "err", err)
 		return 2
 	}
-	if _, err := imageref.ParsePins(pv.PublicPool.Sessions.ImagePins, pv.PublicPool.Sessions.AllowedRegistries); err != nil {
+	if _, err := native.ParseSitePins(pv.PublicPool.Sessions.ImagePins); err != nil {
 		log.Error("publicPool.sessions.imagePins", "err", err)
 		return 2
 	}
@@ -162,7 +161,7 @@ func runJoin(args []string, stderr io.Writer, keepRunning bool) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Metrics (install/docs/metrics.md): up from the start, so a site waiting for
+	// Metrics (docs/metrics.md): up from the start, so a site waiting for
 	// approval already reports public_pool_agent_joined 0.
 	joined := prometheus.NewGauge(prometheus.GaugeOpts{
 		Namespace: "public_pool", Subsystem: "agent", Name: "joined",
@@ -248,11 +247,11 @@ func runJoin(args []string, stderr io.Writer, keepRunning bool) int {
 }
 
 // loginVerifier builds the site's check of launch sign-ins. The hub's client
-// ID can also come from RP_TRUST_OIDC_AUDIENCE (role hub+site: the chart
+// ID can also come from PP_TRUST_OIDC_AUDIENCE (role hub+site: the chart
 // passes the hub's own client ID).
 func loginVerifier(t engineconfig.TrustOIDC, hc *http.Client) (*orderauth.LoginVerifier, error) {
 	aud := append([]string{}, t.Audiences...)
-	if a := strings.TrimSpace(os.Getenv("RP_TRUST_OIDC_AUDIENCE")); a != "" {
+	if a := strings.TrimSpace(os.Getenv("PP_TRUST_OIDC_AUDIENCE")); a != "" {
 		aud = append(aud, a)
 	}
 	if len(t.Issuers) == 0 || len(aud) == 0 {
@@ -324,7 +323,7 @@ func logProblems(log *slog.Logger, rep *preflight.Report) {
 		}
 	}
 	if phase != preflight.PhaseReady {
-		log.Error("preflight phase is "+string(phase)+": no sessions will launch at this site until every gating and blocking check passes (install/docs/preflight.md)", "phase", phase)
+		log.Error("preflight phase is "+string(phase)+": no sessions will launch at this site until every gating and blocking check passes (docs/preflight.md)", "phase", phase)
 	}
 }
 

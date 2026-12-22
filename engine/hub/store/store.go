@@ -27,17 +27,19 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/Gin-G/public-pool-src/engine/incluster"
+	"github.com/Gin-G/public-pool/engine/incluster"
 )
 
 //go:embed migrations/*.sql
 var migrations embed.FS
 
 // migrationLock is an arbitrary constant for pg_advisory_lock.
-const migrationLock = 0x52504f4f4c // "RPOOL"
+const migrationLock = 0x50504f4f4c // "PPOOL"
 
 type Store struct {
 	Pool *pgxpool.Pool
+
+	launch chan struct{} // see Launching
 }
 
 // Open connects and pings, retrying until ctx ends (the database may still be starting).
@@ -53,7 +55,7 @@ func Open(ctx context.Context, uri string) (*Store, error) {
 	for {
 		err = pool.Ping(ctx)
 		if err == nil {
-			return &Store{Pool: pool}, nil
+			return &Store{Pool: pool, launch: make(chan struct{}, 1)}, nil
 		}
 		select {
 		case <-ctx.Done():
@@ -126,7 +128,25 @@ type Querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// InTx runs fn in a transaction, committing if it returns nil.
+// Launching runs fn while no other launch runs in this process. A launch waits
+// for a database lock while holding a connection, and needs a second one for
+// its limits check once it has the lock. If launches queued for the lock
+// itself, enough of them would hold every connection and none could finish.
+// Stopping sessions takes the same lock, so it goes through here too.
+// Across replicas, the database lock is still what serializes launches.
+func (s *Store) Launching(ctx context.Context, fn func() error) error {
+	select {
+	case s.launch <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-s.launch }()
+	return fn()
+}
+
+// InTx runs fn in a transaction, committing if it returns nil. fn must use tx
+// for its queries, not the pool: taking a second connection while holding one
+// can use the pool up (see Launching for the one exception).
 func (s *Store) InTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	return pgx.BeginFunc(ctx, s.Pool, fn)
 }
@@ -275,8 +295,8 @@ func (s *Store) UseJTI(ctx context.Context, jti string, now time.Time, ttl time.
 
 // Sweep deletes expired replay-cache entries, console sessions that expired
 // or idled out (idle: the console's idle timeout; 0 skips that), the ID
-// tokens of sign-ins whose token expired, and device codes nobody confirmed
-// (kept a day after expiry for the audit trail).
+// tokens of sign-ins whose token expired, idle rate limits, and device codes
+// nobody confirmed (kept a day after expiry for the audit trail).
 func (s *Store) Sweep(ctx context.Context, now time.Time, idle time.Duration) error {
 	if _, err := s.Pool.Exec(ctx, "DELETE FROM engine.proof_jtis WHERE expires_at < $1", now); err != nil {
 		return err
@@ -290,6 +310,9 @@ func (s *Store) Sweep(ctx context.Context, now time.Time, idle time.Duration) er
 		}
 	}
 	if _, err := s.Pool.Exec(ctx, "UPDATE engine.web_sessions SET id_token = '' WHERE id_token <> '' AND id_token_expires_at < $1", now); err != nil {
+		return err
+	}
+	if _, err := s.Pool.Exec(ctx, "DELETE FROM engine.rate_limits WHERE full_at < now()"); err != nil {
 		return err
 	}
 	_, err := s.Pool.Exec(ctx, "DELETE FROM engine.device_enrollments WHERE confirmed_at IS NULL AND expires_at < $1", now.Add(-24*time.Hour))

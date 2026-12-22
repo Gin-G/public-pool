@@ -18,7 +18,7 @@ func TestValidate(t *testing.T) {
 	if err := ok.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	catcher := SMTP{Host: "mailpit.rp-dev-mail.svc.cluster.local", Port: 1025, From: "pool@example.org", TLS: TLSNone}
+	catcher := SMTP{Host: "mailpit.pp-dev-mail.svc.cluster.local", Port: 1025, From: "pool@example.org", TLS: TLSNone}
 	if err := catcher.Validate(); err != nil {
 		t.Fatalf("in-cluster mail catcher: %v", err)
 	}

@@ -22,14 +22,14 @@ import (
 
 	jose "github.com/go-jose/go-jose/v4"
 
-	"github.com/Gin-G/public-pool-src/engine/keys"
+	"github.com/Gin-G/public-pool/engine/keys"
 )
 
 const (
 	// Typ is the JWS typ of a work order.
-	Typ = "rp-workorder+jwt"
+	Typ = "pp-workorder+jwt"
 	// KeyTyp is the JWS typ of a hub key endorsement.
-	KeyTyp = "rp-hub-key+jwt"
+	KeyTyp = "pp-hub-key+jwt"
 	// Lifetime of a signed order: the site must pick it up within this.
 	Lifetime = 5 * time.Minute
 	// Skew allowed between the hub's and the site's clocks.

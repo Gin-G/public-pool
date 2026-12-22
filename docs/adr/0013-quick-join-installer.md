@@ -3,7 +3,7 @@
 - **Status:** Proposed
 - **Date:** 2026-11-16
 - **Deciders:** project lead
-- **Related:** ADR-0002 (enrollment), ADR-0003 (session ingress, `hubTunnel`), ADR-0004 (identity mapping), ADR-0010 (chart), ADR-0012 (credentials), [docs/quickstart.md](https://github.com/Gin-G/public-pool/blob/main/docs/quickstart.md), [docs/site-enrollment.md](https://github.com/Gin-G/public-pool/blob/main/docs/site-enrollment.md), [threat model](../security/threat-model.md)
+- **Related:** ADR-0002 (enrollment), ADR-0003 (session ingress, `hubTunnel`), ADR-0004 (identity mapping), ADR-0010 (chart), ADR-0012 (credentials), [docs/quickstart.md](../quickstart.md), [docs/site-enrollment.md](../site-enrollment.md), [threat model](../security/threat-model.md)
 
 ## Context
 

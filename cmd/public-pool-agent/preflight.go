@@ -20,10 +20,10 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
-	"github.com/Gin-G/public-pool-src/engine/agent/preflight"
-	engineconfig "github.com/Gin-G/public-pool-src/engine/config"
-	"github.com/Gin-G/public-pool-src/product/checks"
-	productconfig "github.com/Gin-G/public-pool-src/product/config"
+	"github.com/Gin-G/public-pool/engine/agent/preflight"
+	engineconfig "github.com/Gin-G/public-pool/engine/config"
+	"github.com/Gin-G/public-pool/product/checks"
+	productconfig "github.com/Gin-G/public-pool/product/config"
 )
 
 type stringList []string
@@ -34,7 +34,7 @@ func (s *stringList) Set(v string) error {
 	return nil
 }
 
-// runPreflight implements `public-pool-agent preflight` (install/docs/preflight.md "CLI mode").
+// runPreflight implements `public-pool-agent preflight` (docs/preflight.md "CLI mode").
 // Exit codes: 0 no blocking failure, 1 a blocking check did not pass, 2 usage or setup error.
 func runPreflight(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("preflight", flag.ContinueOnError)

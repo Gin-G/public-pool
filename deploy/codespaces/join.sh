@@ -8,9 +8,9 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 NAMESPACE=public-pool
-AGENT="deploy/rp-public-pool-agent"   # release "rp", installed by setup.sh
+AGENT="deploy/pp-public-pool-agent"   # release "pp", installed by setup.sh
 SITE_NAME="$(cat "${REPO_ROOT}/deploy/codespaces/.site-name" 2>/dev/null || echo unknown)"
-WAIT_SECONDS="${RP_JOIN_WAIT_SECONDS:-300}"
+WAIT_SECONDS="${PP_JOIN_WAIT_SECONDS:-300}"
 
 line=""
 deadline=$((SECONDS + WAIT_SECONDS))

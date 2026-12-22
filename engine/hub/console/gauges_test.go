@@ -8,8 +8,8 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/resource"
 
-	"github.com/Gin-G/public-pool-src/engine/hub/limits"
-	"github.com/Gin-G/public-pool-src/engine/hub/templates"
+	"github.com/Gin-G/public-pool/engine/hub/limits"
+	"github.com/Gin-G/public-pool/engine/hub/templates"
 )
 
 func TestSiteGauges(t *testing.T) {

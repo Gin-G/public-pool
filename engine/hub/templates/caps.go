@@ -7,9 +7,9 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/Gin-G/public-pool-src/engine/api"
-	engineconfig "github.com/Gin-G/public-pool-src/engine/config"
-	"github.com/Gin-G/public-pool-src/engine/imageref"
+	"github.com/Gin-G/public-pool/engine/api"
+	engineconfig "github.com/Gin-G/public-pool/engine/config"
+	"github.com/Gin-G/public-pool/engine/imageref"
 )
 
 // --- sites ---------------------------------------------------------------------

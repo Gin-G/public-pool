@@ -42,7 +42,7 @@ client-go, kubebuilder) is Go-first.
 | Portal frontend | **Open** | `product/portal/` |
 | Pool operator console (invitations, join requests, approval) | Go, server-rendered `html/template`, no JavaScript; served by `public-pool-hub` on the public listener, OIDC login | `engine/hub/console/` |
 
-- **Go:** single module `github.com/Gin-G/public-pool-src` at the repo root, with depguard enforcing the boundary.
+- **Go:** single module `github.com/Gin-G/public-pool` at the repo root, with depguard enforcing the boundary.
 - **Python:** talks to the engine only over `engine/api/openapi.yaml`.
 
 ## Consequences

@@ -219,6 +219,6 @@ The recovery key overrides any chain.
 ## Links
 
 - [docs/security/credentials.md](../security/credentials.md) (the inventory)
-- [docs/site-enrollment.md](https://github.com/Gin-G/public-pool/blob/main/docs/site-enrollment.md)
+- [docs/site-enrollment.md](../site-enrollment.md)
 - [docs/architecture.md §5](../architecture.md#5-flows)
 - RFC 9449 (DPoP), RFC 7523 (JWT client assertions), RFC 7517 (JWKS)

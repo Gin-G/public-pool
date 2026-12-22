@@ -16,6 +16,6 @@ import (
 )
 
 func main() {
-	fmt.Fprintln(os.Stderr, "public-pool-auth-proxy: not implemented (Phase 0)")
+	fmt.Fprintln(os.Stderr, "public-pool-auth-proxy: not built yet")
 	os.Exit(1)
 }

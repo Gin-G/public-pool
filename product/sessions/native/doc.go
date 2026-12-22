@@ -3,13 +3,18 @@
 
 // Package native is the built-in launch backend: Public Pool's own session pod.
 //
-// Phase 0 skeleton. Design: install/docs/sessions.md. Other backends (Coder, Open
-// OnDemand) would implement the same adapter interface later
-// (docs/adr/0009-future-launch-backends.md).
+// It turns an accepted session.v1 order into a namespace, a NetworkPolicy, a
+// pod and a Service, rendered here from the site's own templates (ADR-0034);
+// the order never carries a pod spec. It also builds the site's offer, stops
+// sessions, and reaps those that ran out of time or ended (ADR-0033). The
+// admission fence in the chart mirrors what this package creates (ADR-0028
+// §2): change one and you change the other.
 //
-// TODO: Session reconciler: namespace (tenancy provider), identity resolve,
-// DatasetMount checks, UserEnvironment init, render pod-template.yaml, Service,
-// route (ingress / gatewayAPI / hubTunnel, ADR-0003), idle + max-lifetime
-// enforcement, status back to the WorkOrder.
-// TODO(ADR-0007): interface containers for terminal and code-server first.
+// The person's settings files (ADR-0039) are written into the empty home by an
+// init container with the session's own image and restrictions.
+//
+// (design) The auth-proxy sidecar and a Session reconciler: the agent creates
+// pods directly.
+//
+// Guide: docs/sessions.md.
 package native

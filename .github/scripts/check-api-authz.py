@@ -29,13 +29,13 @@ MATRIX = ROOT / "docs/security/authz-matrix.md"
 MATRIX_SECTIONS = {"engine": "## Engine API", "product": "## Product API"}
 ROLE_COLUMNS = [
     "anonymous",
-    "researcher",
+    "user",
     "site-admin",
     "pool-operator",
     "site-agent",
     "hub-internal",
 ]
-USER_ROLES = {"researcher", "site-admin", "pool-operator"}
+USER_ROLES = {"user", "site-admin", "pool-operator"}
 LISTENERS = {"public", "agent", "internal"}
 # Operations that may be called without a user or site login. The enrollment
 # operations are authenticated by the enrolling keypair itself (DPoP).
@@ -132,8 +132,8 @@ def main():
                     and listeners == {"internal"}
                 ):
                     err(api, oid, "internal-only listener but non-internal roles")
-                if "agent" in listeners and roles & {"researcher"}:
-                    err(api, oid, "researcher role on the agent listener")
+                if "agent" in listeners and roles & {"user"}:
+                    err(api, oid, "user role on the agent listener")
                 if api == "product" and "site-agent" in roles:
                     err(
                         api, oid, "site agents may never call product (user) operations"

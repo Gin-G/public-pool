@@ -1,0 +1,151 @@
+{{- /*
+Install-time validation of values that values.schema.json cannot express
+without making the default values.yaml invalid (values.yaml alone is NOT
+installable: every install needs a role-specific values file).
+Renders nothing on success. No cluster lookups (ADR-0010).
+*/ -}}
+{{- $v := .Values -}}
+{{- if not (has $v.role (list "hub" "site" "hub+site")) -}}
+{{- fail (printf "role must be one of hub, site, hub+site (got %q)" $v.role) -}}
+{{- end -}}
+{{- $mode := $v.platform.ingress.mode -}}
+
+{{- /* OpenBao holds every signing key (ADR-0023). */ -}}
+{{- if eq $v.openbao.mode "bundled" -}}
+{{- if not $v.openbao.bundled.unsealKeySecret -}}
+{{- fail "openbao.bundled.unsealKeySecret is required with openbao.mode=bundled: create it with `kubectl -n <namespace> create secret generic pp-openbao-unseal --from-file=key=<(openssl rand 32)` (or use openbao.mode=external)" -}}
+{{- end -}}
+{{- else if eq $v.openbao.mode "external" -}}
+{{- if not (or (hasPrefix "https://" $v.openbao.address) (regexMatch "^http://[a-z0-9]([-a-z0-9]*[a-z0-9])?\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?\\.svc(\\.cluster\\.local)?(:[0-9]+)?(/|$)" $v.openbao.address)) -}}
+{{- fail "openbao.address must be an https URL (plain http only for an in-cluster Service, <service>.<namespace>.svc) with openbao.mode=external (ADR-0027)" -}}
+{{- end -}}
+{{- end -}}
+
+{{- if include "public-pool.isHub" . -}}
+{{- if not $v.engine.hub.publicURL -}}
+{{- fail "engine.hub.publicURL is required when role includes hub" -}}
+{{- end -}}
+{{- /* bootstrapOperators may start empty: nobody is an operator until it is
+set (there is no implicit admin), and the hub shows each person their OIDC
+subject under My sites so the first operator can be added with helm upgrade. */ -}}
+{{- if and $v.engine.hub.email.enabled (or (not $v.engine.hub.email.from) (not $v.engine.hub.email.smtp.host)) -}}
+{{- fail "engine.hub.email.from and engine.hub.email.smtp.host are required when engine.hub.email.enabled" -}}
+{{- end -}}
+{{- if and $v.engine.hub.email.enabled (eq $v.engine.hub.email.smtp.tls "none") $v.engine.hub.email.existingSecret -}}
+{{- fail "engine.hub.email.smtp.tls=none can't be used with an SMTP login (existingSecret): credentials would travel unencrypted" -}}
+{{- end -}}
+{{- if and $v.engine.hub.email.enabled (eq $v.engine.hub.email.smtp.tls "none") (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?\\.svc(\\.cluster\\.local)?$" $v.engine.hub.email.smtp.host)) -}}
+{{- fail "engine.hub.email.smtp.tls=none is only for an in-cluster mail server (<service>.<namespace>.svc): mail leaving the cluster uses TLS (ADR-0027)" -}}
+{{- end -}}
+{{- if eq $mode "ingress" -}}
+{{- $tls := $v.platform.ingress.tls -}}
+{{- if not (or $tls.existingSecret (and $tls.certManager.enabled $tls.certManager.issuerRef.name)) -}}
+{{- fail "platform.ingress.tls: the hub is served over HTTPS only (ADR-0027). Set tls.existingSecret, or tls.certManager.enabled with tls.certManager.issuerRef.name" -}}
+{{- end -}}
+{{- end -}}
+{{- if not $v.engine.hub.signing.recoveryPublicKeyRef.name -}}
+{{- fail "engine.hub.signing.recoveryPublicKeyRef.name is required when role includes hub: make an Ed25519 key offline and store only its public half in a ConfigMap (docs/quickstart.md step 3, ADR-0012)" -}}
+{{- end -}}
+{{- if not $v.global.baseDomain -}}
+{{- fail "global.baseDomain is required when role includes hub (hub and session host names)" -}}
+{{- end -}}
+{{- if $v.engine.hub.tunnel.enabled -}}
+{{- $sh := include "public-pool.sessionHost" . -}}
+{{- $label := regexReplaceAll "\\..*$" $sh "" -}}
+{{- $domain := regexReplaceAll "^[^.]*\\." $sh "" -}}
+{{- $perSite := contains "{site}" $sh -}}
+{{- if or (not $sh) (contains "/" $sh) (contains ":" $sh) (not (contains "." $sh)) (contains "{" $domain) (and $perSite (not (regexMatch "^[a-z0-9-]*\\{site\\}[a-z0-9-]*$" $label))) (and (not $perSite) (contains "{" $sh)) -}}
+{{- fail (printf "engine.hub.tunnel.sessionHost must be pool-sessions-{site}.example.org (one host per site, ADR-0029: {site} once, in the first label) or one host like pool-sessions.example.org (got %q)." $sh) -}}
+{{- end -}}
+{{- range $site := $v.engine.hub.tunnel.sessionSites -}}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $site) -}}
+{{- fail (printf "engine.hub.tunnel.sessionSites: %q isn't a site name" $site) -}}
+{{- end -}}
+{{- end -}}
+{{- $pre := regexReplaceAll "\\{site\\}.*$" $label "" -}}
+{{- $suf := regexReplaceAll "^.*\\{site\\}" $label "" -}}
+{{- range $own := list (include "public-pool.hubHost" .) (include "public-pool.agentHost" .) -}}
+{{- $ownLabel := regexReplaceAll "\\..*$" $own "" -}}
+{{- if or (eq $sh $own) (and $perSite (hasSuffix (printf ".%s" $domain) $own) (hasPrefix $pre $ownLabel) (hasSuffix $suf $ownLabel) (gt (len $ownLabel) (add (len $pre) (len $suf)))) -}}
+{{- fail (printf "engine.hub.tunnel.sessionHost (%s) must never be, or match, the hub's and agents' hosts (%s): code running in a session must not share the console's origin (ADR-0018, ADR-0029)." $sh $own) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- range $key := list "idleTimeout" "maxLifetime" -}}
+{{- if eq (include "public-pool.timeoutSeconds" (index $.Values.publicPool.sessions $key)) "invalid" -}}
+{{- fail (printf "publicPool.sessions.%s must be empty (no cap), 0, or one whole number with one unit, such as 90m, 12h or 7d (ADR-0033); got %q" $key (index $.Values.publicPool.sessions $key)) -}}
+{{- end -}}
+{{- end -}}
+{{- $rec := $v.platform.dns.externalDNS.sessionRecords -}}
+{{- if $rec.enabled -}}
+{{- if not (and $v.engine.hub.tunnel.enabled (contains "{site}" (include "public-pool.sessionHost" .))) -}}
+{{- fail "platform.dns.externalDNS.sessionRecords needs engine.hub.tunnel.enabled and {site} in engine.hub.tunnel.sessionHost: it publishes one record per site's sessions host (ADR-0029 §6)" -}}
+{{- end -}}
+{{- if and (eq $rec.recordType "CNAME") (gt (len ($rec.targets | default list)) 1) -}}
+{{- fail "platform.dns.externalDNS.sessionRecords.targets: a CNAME has exactly one target (empty: the hub's host)" -}}
+{{- end -}}
+{{- if and (ne $rec.recordType "CNAME") (not $rec.targets) -}}
+{{- fail "platform.dns.externalDNS.sessionRecords.targets: list the addresses A/AAAA records point at (your ingress's)" -}}
+{{- end -}}
+{{- end -}}
+{{- if not $v.publicPool.auth.existingSecret -}}
+{{- fail "publicPool.auth.existingSecret (OIDC client-id/client-secret) is required when role includes hub" -}}
+{{- end -}}
+{{- if and (eq $v.publicPool.auth.provider "oidc") (not $v.publicPool.auth.issuer) -}}
+{{- fail "publicPool.auth.issuer is required when role includes hub: the URL of your OIDC provider, e.g. https://idp.example.org (or publicPool.auth.provider=cilogon)" -}}
+{{- end -}}
+{{- if and (eq $v.engine.hub.database.mode "external") (not $v.engine.hub.database.existingSecret) -}}
+{{- fail "engine.hub.database.existingSecret is required when engine.hub.database.mode=external" -}}
+{{- end -}}
+{{- if eq $mode "hubTunnel" -}}
+{{- fail "platform.ingress.mode=hubTunnel is only valid for role=site; the hub needs its own HTTPS endpoint" -}}
+{{- end -}}
+{{- end -}}
+
+{{- if include "public-pool.isSite" . -}}
+{{- if not $v.engine.site.hubURL -}}
+{{- fail "engine.site.hubURL is required when role includes site" -}}
+{{- end -}}
+{{- if not (hasPrefix "https://" $v.engine.site.hubURL) -}}
+{{- fail "engine.site.hubURL must be an https URL (ADR-0023)" -}}
+{{- end -}}
+{{- if and (not (include "public-pool.isHub" .)) (or (empty $v.engine.site.trust.oidc.issuers) (empty $v.engine.site.trust.oidc.audiences)) -}}
+{{- fail "engine.site.trust.oidc.issuers and .audiences are required: the identity provider and the hub's client ID, shown with your invitation (ADR-0023)" -}}
+{{- end -}}
+{{- if not (include "public-pool.siteName" .) -}}
+{{- fail "engine.site.name or global.clusterName is required when role includes site" -}}
+{{- end -}}
+{{- if and (eq $v.publicPool.identityMapping.provider "static") (not $v.publicPool.identityMapping.static.ref.name) -}}
+{{- fail "publicPool.identityMapping.static.ref.name is required when identityMapping.provider=static" -}}
+{{- end -}}
+{{- if eq $v.publicPool.identityMapping.provider "allocate" -}}
+{{- $a := $v.publicPool.identityMapping.allocate -}}
+{{- $start := int64 $a.uidStart -}}
+{{- $end := int64 $a.uidEnd -}}
+{{- if lt $start (int64 (max 1000 (int64 $v.publicPool.identityMapping.uidFloor))) -}}
+{{- fail (printf "publicPool.identityMapping.allocate.uidStart (%d) must be at least 1000 and at least uidFloor (%d)" $start (int64 $v.publicPool.identityMapping.uidFloor)) -}}
+{{- end -}}
+{{- if lt $end $start -}}
+{{- fail (printf "publicPool.identityMapping.allocate.uidEnd (%d) must not be below uidStart (%d)" $end $start) -}}
+{{- end -}}
+{{- if gt (sub $end $start) 1000000 -}}
+{{- fail "publicPool.identityMapping.allocate: uidEnd may be at most 1000000 above uidStart" -}}
+{{- end -}}
+{{- end -}}
+{{- if and (ne $mode "hubTunnel") (not $v.global.baseDomain) -}}
+{{- fail "global.baseDomain is required for direct session ingress (or use platform.ingress.mode=hubTunnel)" -}}
+{{- end -}}
+{{- end -}}
+
+{{- if ne $mode "hubTunnel" -}}
+{{- $tls := $v.platform.ingress.tls -}}
+{{- if and (not $tls.certManager.enabled) (not $tls.existingSecret) -}}
+{{- fail "platform.ingress.tls: enable certManager (with issuerRef.name) or set existingSecret" -}}
+{{- end -}}
+{{- if and $tls.certManager.enabled (not $tls.certManager.issuerRef.name) -}}
+{{- fail "platform.ingress.tls.certManager.issuerRef.name is required when certManager.enabled" -}}
+{{- end -}}
+{{- if and (eq $mode "gatewayAPI") (not $v.platform.ingress.gatewayAPI.parentRefs) -}}
+{{- fail "platform.ingress.gatewayAPI.parentRefs is required when platform.ingress.mode=gatewayAPI" -}}
+{{- end -}}
+{{- end -}}

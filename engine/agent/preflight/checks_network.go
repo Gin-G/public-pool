@@ -72,13 +72,13 @@ func checkNetworkPolicy() Check {
 				return Fail("ScratchNamespaceFailed", "%v", err)
 			}
 			// Create both servers before waiting on either, so they start in parallel.
-			for _, name := range []string{"rp-preflight-server", "rp-preflight-control"} {
+			for _, name := range []string{"pp-preflight-server", "pp-preflight-control"} {
 				if _, err := env.Kube.CoreV1().Pods(ns).Create(ctx, env.httpServer(name), metav1.CreateOptions{}); err != nil {
 					return Fail("TestPodRejected", "create %s: %v", name, err)
 				}
 			}
 			var urls [2]string
-			for i, name := range []string{"rp-preflight-server", "rp-preflight-control"} {
+			for i, name := range []string{"pp-preflight-server", "pp-preflight-control"} {
 				p, err := env.waitPod(ctx, ns, name, ready)
 				if err != nil {
 					return problemOutcome(err, "TimedOut")
@@ -89,7 +89,7 @@ func checkNetworkPolicy() Check {
 
 			// Baseline: without a policy both must answer, or the test proves nothing.
 			for i, u := range []string{target, control} {
-				ok, err := env.probe(ctx, ns, fmt.Sprintf("rp-preflight-baseline-%d", i), u)
+				ok, err := env.probe(ctx, ns, fmt.Sprintf("pp-preflight-baseline-%d", i), u)
 				if err != nil {
 					return problemOutcome(err, "TimedOut")
 				}
@@ -99,9 +99,9 @@ func checkNetworkPolicy() Check {
 			}
 
 			deny := &networkingv1.NetworkPolicy{
-				ObjectMeta: metav1.ObjectMeta{Name: "rp-preflight-deny", Labels: map[string]string{LabelRole: RolePreflight}},
+				ObjectMeta: metav1.ObjectMeta{Name: "pp-preflight-deny", Labels: map[string]string{LabelRole: RolePreflight}},
 				Spec: networkingv1.NetworkPolicySpec{
-					PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{probeLabel: "rp-preflight-server"}},
+					PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{probeLabel: "pp-preflight-server"}},
 					PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
 				},
 			}
@@ -112,17 +112,17 @@ func checkNetworkPolicy() Check {
 			// Controllers take a moment to program rules; retry until blocked or out of patience.
 			deadline := time.Now().Add(45 * time.Second)
 			for i := 1; ; i++ {
-				reached, err := env.probe(ctx, ns, fmt.Sprintf("rp-preflight-client-%d", i), target)
+				reached, err := env.probe(ctx, ns, fmt.Sprintf("pp-preflight-client-%d", i), target)
 				if err != nil {
 					return problemOutcome(err, "TimedOut")
 				}
 				controlOK := true
 				if !reached {
-					if controlOK, err = env.probe(ctx, ns, fmt.Sprintf("rp-preflight-control-client-%d", i), control); err != nil {
+					if controlOK, err = env.probe(ctx, ns, fmt.Sprintf("pp-preflight-control-client-%d", i), control); err != nil {
 						return problemOutcome(err, "TimedOut")
 					}
 					if controlOK {
-						// TODO(install/docs/preflight.md): also verify platform.networkPolicy.sessions.denyCIDRs are unreachable.
+						// TODO(docs/preflight.md): also verify platform.networkPolicy.sessions.denyCIDRs are unreachable.
 						return Pass("Enforced", "a deny-all ingress policy blocked the selected pod while an unselected pod stayed reachable (after %d attempt(s))", i)
 					}
 				}

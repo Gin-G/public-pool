@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Gin-G/public-pool-src/engine/api"
-	"github.com/Gin-G/public-pool-src/engine/orderjws"
+	"github.com/Gin-G/public-pool/engine/api"
+	"github.com/Gin-G/public-pool/engine/orderjws"
 )
 
 // SiteAuth authenticates an agent request for one site (enrollment.AgentAPI.SiteFromProof).

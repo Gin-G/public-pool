@@ -1,4 +1,4 @@
-# Public Pool — Session CRD (product). Phase 0: schema only.
+# Public Pool — Session CRD (product). (design) Schema only: nothing writes these objects yet.
 # One interactive session. Created by the session handler from a verified
 # session.v1 WorkOrder. Deliberately has NO pod-spec fields: the native backend
 # renders the pod from site-owned templates (product/sessions/native). The UID
@@ -18,7 +18,7 @@ spec:
     listKind: SessionList
     plural: sessions
     singular: session
-    shortNames: [rps]
+    shortNames: [pps]
     categories: [public-pool]
   versions:
     - name: v1alpha1
@@ -66,16 +66,6 @@ spec:
                   type: string
                   enum: [terminal, codeServer, jupyterlab, desktop]
                 flavor: { type: string, description: "Must be a flavor in this site's SiteOffer" }
-                datasets:
-                  type: array
-                  maxItems: 16
-                  items: { type: string }
-                  x-kubernetes-list-type: set
-                environmentRef:
-                  type: object
-                  description: Reference to a UserEnvironment in this namespace.
-                  properties:
-                    name: { type: string }
                 timeouts:
                   type: object
                   properties:
@@ -98,7 +88,7 @@ spec:
                   enum: [Requested, Rejected, Scheduling, Starting, Running, Stopping, Stopped, Failed, Lost]
                 reason:
                   type: string
-                  enum: [unmapped, invalid-mapping, dataset-denied, provider-unavailable, idmap-mismatch, policy-denied, capacity, drain, image-not-allowed, idle-timeout, max-lifetime, user-stop, error]
+                  enum: [unmapped, invalid-mapping, provider-unavailable, idmap-mismatch, policy-denied, capacity, drain, image-not-allowed, idle-timeout, max-lifetime, user-stop, error]
                 message: { type: string }
                 identity:
                   type: object

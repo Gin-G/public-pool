@@ -24,6 +24,7 @@
   <div class="wrap">
     {{if .Operator}}<a href="/"{{if or (eq $.Page "dashboard") (eq $.Page "request") (eq $.Page "invitation") (eq $.Page "person")}} aria-current="page"{{end}}>Operator console</a>{{end}}
     <a href="/app/">Launch</a>
+    <a href="/settings"{{if eq $.Page "settings"}} aria-current="page"{{end}}>Settings</a>
     {{if or .Hosts (eq $.Page "my") (eq $.Page "join") (eq $.Page "confirm")}}
     <a href="/my"{{if eq $.Page "my"}} aria-current="page"{{end}}>My sites</a>
     <a href="/join"{{if or (eq $.Page "join") (eq $.Page "confirm")}} aria-current="page"{{end}}>Enter a code</a>
@@ -41,12 +42,13 @@
   <div class="wrap">
     <div>
       <p class="foot-name">{{hubName}}</p>
-      <p>A Public Pool hub: sites share compute and data with researchers across the pool.</p>
+      <p>A Public Pool hub: people sign in once and run sessions on the clusters its sites share.</p>
     </div>
     {{with .Session}}
     <ul>
       {{if .Operator}}<li><a href="/">Operator console</a></li>{{end}}
       <li><a href="/app/">Launch</a></li>
+      <li><a href="/settings">Settings</a></li>
       {{if .Hosts}}<li><a href="/my">My sites</a></li>
       <li><a href="/join">Enter a code</a></li>{{end}}
     </ul>
@@ -88,3 +90,5 @@
   {{end}}
 </table>
 {{else}}<p class="empty">No maintenance windows.</p>{{end}}{{end}}
+
+{{define "asked-for"}}{{if .Template}}<strong>{{.Template}}</strong> ({{.Size}}){{else}}<span class="hint">access (no app named)</span>{{end}}{{end}}

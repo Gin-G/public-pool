@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -29,11 +30,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/Gin-G/public-pool-src/engine/api"
-	engineconfig "github.com/Gin-G/public-pool-src/engine/config"
-	"github.com/Gin-G/public-pool-src/engine/hub/store"
-	"github.com/Gin-G/public-pool-src/engine/keys"
-	"github.com/Gin-G/public-pool-src/engine/orderjws"
+	"github.com/Gin-G/public-pool/engine/api"
+	engineconfig "github.com/Gin-G/public-pool/engine/config"
+	"github.com/Gin-G/public-pool/engine/hub/store"
+	"github.com/Gin-G/public-pool/engine/keys"
+	"github.com/Gin-G/public-pool/engine/orderjws"
 )
 
 // Types of work orders.
@@ -288,6 +289,7 @@ type Option func(*createOpts)
 
 type createOpts struct {
 	idToken string
+	once    map[string]any
 	admit   func(context.Context) error
 }
 
@@ -302,11 +304,16 @@ func WithAdmit(admit func(context.Context) error) Option {
 
 // launchLock is the Postgres advisory lock key that serializes launches'
 // limit checks (WithAdmit).
-const launchLock = 0x7270_6c61_756e_6368 // "rplaunch"
+const launchLock = 0x7070_6c61_756e_6368 // "pplaunch"
 
 // WithIDToken attaches the owner's ID token from their sign-in (launch
 // orders): the site verifies it with the identity provider (ADR-0023 §3).
 func WithIDToken(tok string) Option { return func(o *createOpts) { o.idToken = tok } }
+
+// WithOnce adds fields to the payload the site gets, and to nothing else: they
+// are only in the signed order, which is wiped once the site has it, never
+// in the stored payload or an API answer.
+func WithOnce(fields map[string]any) Option { return func(o *createOpts) { o.once = fields } }
 
 // Create queues a signed work order for an active site. A session.v1 order
 // gets a fresh route ID; a session-stop.v1 order must name the owner's
@@ -383,7 +390,7 @@ func (s *Service) Create(ctx context.Context, site, typ, owner string, payload j
 		}
 	}
 	var id string
-	err := s.Store.InTx(ctx, func(tx pgx.Tx) error {
+	insert := func(tx pgx.Tx) error {
 		if co.admit != nil {
 			// Held until this transaction ends, so the next launch's check
 			// sees this order.
@@ -398,11 +405,18 @@ func (s *Service) Create(ctx context.Context, site, typ, owner string, payload j
 			VALUES ($1, $2, $3, $4, $5, $6, 'queued', $7, $7) RETURNING id`, site, typ, owner, payload, route, stopsArg, now).Scan(&id); err != nil {
 			return err
 		}
-		if err := s.sign(ctx, tx, id, co.idToken, now); err != nil {
+		if err := s.sign(ctx, tx, id, co.idToken, co.once, now); err != nil {
 			return err
 		}
 		return store.Audit(ctx, tx, owner, "workorder.create", site, false, map[string]any{"workOrder": id, "type": typ})
-	})
+	}
+	create := func() error { return s.Store.InTx(ctx, insert) }
+	var err error
+	if co.admit != nil {
+		err = s.Store.Launching(ctx, create)
+	} else {
+		err = create()
+	}
 	if err != nil {
 		return WorkOrder{}, err
 	}
@@ -432,6 +446,9 @@ func (s *Service) ListSessions(ctx context.Context, owner string, limit int) ([]
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (WorkOrder, error) { return scanOrder(r) })
 }
 
+// maxPull bounds the orders in one answer to a site, in bytes.
+const maxPull = 512 << 10
+
 // Pull hands a site its queued orders (oldest first) and marks them
 // delivered. Orders whose signature has expired (the site was away longer
 // than orderjws.Lifetime) are failed instead: the site would refuse them.
@@ -450,6 +467,15 @@ func (s *Service) Pull(ctx context.Context, site string, max int) ([]WorkOrder, 
 		out, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (WorkOrder, error) { return scanOrder(r) })
 		if err != nil {
 			return err
+		}
+		// Agents read answers up to 1 MiB: what doesn't fit waits for the next
+		// pull, a few seconds later.
+		size := 0
+		for i := range out {
+			if size += len(out[i].Signed) + len(out[i].Payload); i > 0 && size > maxPull {
+				out = out[:i]
+				break
+			}
 		}
 		for i := range out {
 			if _, err := tx.Exec(ctx, "UPDATE engine.work_orders SET state = 'delivered', delivered_at = $2, updated_at = $2 WHERE id = $1", out[i].ID, now); err != nil {
@@ -530,7 +556,17 @@ func (s *Service) StopAll(ctx context.Context, actor, owner, site, reason string
 	if owner == "" {
 		return 0, ErrBadRequest
 	}
-	return s.stop(ctx, actor, owner, site, "AccessRevoked", reason)
+	return s.stop(ctx, actor, owner, site, "AccessRevoked", reason, nil)
+}
+
+// StopUnapproved ends owner's live sessions at site whose template and size
+// allowed refuses (their approvals there were narrowed, ADR-0037), the same
+// way StopAll does.
+func (s *Service) StopUnapproved(ctx context.Context, actor, owner, site, reason string, allowed func(template, size string) bool) (int, error) {
+	if owner == "" || site == "" || allowed == nil {
+		return 0, ErrBadRequest
+	}
+	return s.stop(ctx, actor, owner, site, "AccessRevoked", reason, allowed)
 }
 
 // StopSite ends everyone's live sessions at site, the same way StopAll does
@@ -540,7 +576,7 @@ func (s *Service) StopSite(ctx context.Context, actor, site, code, reason string
 	if site == "" {
 		return 0, ErrBadRequest
 	}
-	return s.stop(ctx, actor, "", site, code, reason)
+	return s.stop(ctx, actor, "", site, code, reason, nil)
 }
 
 // LiveAt counts the sessions at site that haven't ended (queued, delivered or running).
@@ -551,27 +587,46 @@ func (s *Service) LiveAt(ctx context.Context, site string) (int, error) {
 	return n, err
 }
 
-// stop ends live sessions of owner ("" = everyone) at site ("" = every site).
-func (s *Service) stop(ctx context.Context, actor, owner, site, code, reason string) (int, error) {
+// stop ends live sessions of owner ("" = everyone) at site ("" = every
+// site), except those keep (if any) accepts.
+//
+// It takes the launch lock, so a launch checked before access went away is
+// either seen here or refused by its own check under the lock.
+func (s *Service) stop(ctx context.Context, actor, owner, site, code, reason string, keep func(template, size string) bool) (n int, err error) {
+	err = s.Store.Launching(ctx, func() error {
+		n, err = s.stopLocked(ctx, actor, owner, site, code, reason, keep)
+		return err
+	})
+	return n, err
+}
+
+func (s *Service) stopLocked(ctx context.Context, actor, owner, site, code, reason string, keep func(template, size string) bool) (int, error) {
 	now := s.now()
 	status, _ := json.Marshal(Status{State: StateStopped, Reason: code, Message: reason})
 	n := 0
 	err := s.Store.InTx(ctx, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT id, site_name, owner_sub, state, route_id FROM engine.work_orders
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", int64(launchLock)); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT id, site_name, owner_sub, state, route_id,
+			coalesce(payload->'template'->>'name', ''), coalesce(payload->>'flavor', '') FROM engine.work_orders
 			WHERE type = 'session.v1' AND ($1 = '' OR owner_sub = $1) AND ($2 = '' OR site_name = $2)
 			  AND state IN ('queued', 'delivered', 'running') FOR UPDATE`, owner, site)
 		if err != nil {
 			return err
 		}
-		type live struct{ id, site, owner, state, route string }
+		type live struct{ id, site, owner, state, route, template, size string }
 		all, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (live, error) {
 			var l live
-			return l, r.Scan(&l.id, &l.site, &l.owner, &l.state, &l.route)
+			return l, r.Scan(&l.id, &l.site, &l.owner, &l.state, &l.route, &l.template, &l.size)
 		})
 		if err != nil {
 			return err
 		}
 		for _, l := range all {
+			if keep != nil && keep(l.template, l.size) {
+				continue
+			}
 			if l.state == StateQueued {
 				if _, err := tx.Exec(ctx, `UPDATE engine.work_orders SET state = 'stopped', status = $2, updated_at = $3 WHERE id = $1`, l.id, status, now); err != nil {
 					return err
@@ -589,7 +644,7 @@ func (s *Service) stop(ctx context.Context, actor, owner, site, code, reason str
 					if s.Signer == nil {
 						return ErrNoSigner
 					}
-					if err := s.sign(ctx, tx, stopID, "", now); err != nil {
+					if err := s.sign(ctx, tx, stopID, "", nil, now); err != nil {
 						return err
 					}
 				}
@@ -610,8 +665,9 @@ func (s *Service) stop(ctx context.Context, actor, owner, site, code, reason str
 	return n, err
 }
 
-// sign signs order id (as stored, in tx) and stores the JWS with it.
-func (s *Service) sign(ctx context.Context, tx pgx.Tx, id, idToken string, now time.Time) error {
+// sign signs order id (as stored, in tx, plus the once fields) and stores the
+// JWS with it.
+func (s *Service) sign(ctx context.Context, tx pgx.Tx, id, idToken string, once map[string]any, now time.Time) error {
 	o, err := scanOrder(tx.QueryRow(ctx, "SELECT "+orderCols+" FROM engine.work_orders WHERE id = $1", id))
 	if err != nil {
 		return err
@@ -619,6 +675,16 @@ func (s *Service) sign(ctx context.Context, tx pgx.Tx, id, idToken string, now t
 	k, err := s.signingKey(ctx, tx, o.Site)
 	if err != nil {
 		return err
+	}
+	if len(once) > 0 {
+		p := map[string]any{}
+		if err := json.Unmarshal(o.Payload, &p); err != nil {
+			return err
+		}
+		maps.Copy(p, once)
+		if o.Payload, err = json.Marshal(p); err != nil {
+			return err
+		}
 	}
 	jws, err := orderjws.SignWith(ctx, s.Signer, k, orderjws.Claims{
 		Issuer: s.Issuer, Audience: o.Site, ID: o.ID, Type: o.Type, Owner: o.Owner,

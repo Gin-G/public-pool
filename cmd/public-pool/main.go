@@ -3,7 +3,7 @@
 
 // Command public-pool is the operator/admin CLI.
 //
-// Planned subcommands (Phase 0 stubs; map 1:1 to engine API operations).
+// Planned subcommands (stubs; map 1:1 to engine API operations).
 // Not built yet: today the hub console does invitations and approvals (ADR-0014).
 //
 //	login                                  OIDC device login for the operator (ADR-0014)
@@ -32,6 +32,6 @@ import (
 )
 
 func main() {
-	fmt.Fprintln(os.Stderr, "public-pool: not implemented (Phase 0)")
+	fmt.Fprintln(os.Stderr, "public-pool: not built yet; use the hub console")
 	os.Exit(1)
 }

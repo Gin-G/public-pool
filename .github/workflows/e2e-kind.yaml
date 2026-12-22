@@ -1,6 +1,6 @@
 # Phase 1 timed end-to-end test on fresh kind clusters (one hub + two sites),
-# following only install/docs/quickstart.md. Skipped until the repository variable
-# RP_E2E_ENABLED is set to 'true' (Phase 1).
+# following only docs/quickstart.md. Skipped until the repository variable
+# PP_E2E_ENABLED is set to 'true' (Phase 1).
 # TODO: pin every action by commit SHA.
 name: e2e-kind
 on:
@@ -12,12 +12,12 @@ permissions:
   contents: read
 jobs:
   e2e:
-    if: vars.RP_E2E_ENABLED == 'true'
+    if: vars.PP_E2E_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 240           # quickstart hands-on budget (3h15m) + margin
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, submodules: true }
+        with: { persist-credentials: false }
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with: { version: v4.3.2 }
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
@@ -26,9 +26,9 @@ jobs:
           install_only: true
       - name: Run e2e (timed)
         env:
-          RP_E2E: "1"
-          RP_E2E_OUT: ${{ runner.temp }}/e2e-timings.json
-          RP_E2E_WORK: ${{ runner.temp }}
+          PP_E2E: "1"
+          PP_E2E_OUT: ${{ runner.temp }}/e2e-timings.json
+          PP_E2E_WORK: ${{ runner.temp }}
         run: deploy/kind/e2e.sh
       - name: Upload timings
         if: always()

@@ -6,7 +6,7 @@
 {{$ret := .Return}}
 <p class="back">{{if $op}}<a href="/">← Operator console</a>{{else}}<a href="/my">← My sites</a>{{end}}</p>
 <h1>{{.Site.Name}} <span class="state {{.Site.State}}">{{.Site.State}}</span></h1>
-<p class="hint">{{if .IsAdmin}}You're a site admin here.{{else}}You're managing this site as a pool operator.{{end}} Site users and admins may launch sessions at {{.Site.Name}}, and so may pool operators unless a site admin removes them; admins also decide who else may. Sessions still run as the account this site's identity map gives each person.</p>
+<p class="hint">{{if .IsAdmin}}You're a site admin here.{{else}}You're managing this site as a pool operator.{{end}} Site users launch the apps, at the sizes, that a site admin approved for them. Site admins may launch anything here, and so may pool operators unless a site admin removes them. Sessions still run as the account this site's identity map gives each person.</p>
 {{if not $.Fresh}}<p class="notice">Changing access needs a sign-in from the last {{freshWindow}}, so you'll be signed in again first (usually without a prompt).</p>{{end}}
 
 <nav class="tabs" aria-label="{{.Site.Name}}">
@@ -58,7 +58,7 @@
       {{if hasPrefix .Icon "/template-icons/"}}<form method="post" action="/sites/{{$site}}/templates/{{.Name}}/icon/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}"><button type="submit" class="secondary">Remove icon</button></form>{{end}}
       {{if eq .Source "console"}}<form method="post" action="/sites/{{$site}}/templates/{{.Name}}/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}"><button type="submit" class="danger">Delete</button></form>{{end}}
     </div>
-    {{if eq .Source "console"}}<p class="hint">Last changed {{ago .UpdatedAt}} by {{.UpdatedBy}}. Deleting keeps sessions already running.</p>{{end}}
+    {{if eq .Source "console"}}<p class="hint">Last changed {{ago .UpdatedAt}} by {{.UpdatedBy}}. Deleting keeps sessions already running, and drops everyone's approval for it.</p>{{end}}
   </details>
   {{end}}
   {{else}}<p class="empty">This site hosts nothing yet: list templates in its chart values{{if $kinds}}, or add one below{{end}}.</p>{{end}}
@@ -143,7 +143,7 @@
     <summary><strong>Add or change a network</strong> <span class="hint">(same name replaces it)</span></summary>
     <form method="post" action="/sites/{{$site}}/networks" class="inline">
       <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}">
-      <label>Name <input name="network" required pattern="[A-Za-z0-9][A-Za-z0-9 ._-]{0,62}" placeholder="hpc-login" autocomplete="off"></label>
+      <label>Name <input name="network" required pattern="[A-Za-z0-9][A-Za-z0-9 ._-]{0,62}" placeholder="build-server" autocomplete="off"></label>
       <label>Range <input name="cidr" required placeholder="10.20.0.0/24" size="18"></label>
       <label>Ports <input name="ports" placeholder="22, 6000-6010 (blank: all)" size="20"></label>
       <label>Protocol <select name="protocol"><option>TCP</option><option>UDP</option></select></label>
@@ -205,14 +205,15 @@
 <section>
   <h2>Asking for access</h2>
   <table>
-    <tr><th>Who</th><th>Note</th><th>Asked</th><th></th></tr>
+    <tr><th>Who</th><th>Wants</th><th>Note</th><th>Asked</th><th></th></tr>
     {{range .}}
     <tr>
       <td title="{{.Sub}}">{{.Display}}</td>
+      <td>{{template "asked-for" .}}</td>
       <td>{{.Note}}</td>
       <td title="{{ts .RequestedAt}}">{{ago .RequestedAt}}</td>
       <td>
-        <form method="post" action="/access-requests/{{.ID}}/approve" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}"><button type="submit">Approve</button></form>
+        {{if or $.Data.IsAdmin (not .Template)}}<form method="post" action="/access-requests/{{.ID}}/approve" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}"><button type="submit">Approve</button></form>{{else}}<span class="hint">a site admin approves</span>{{end}}
         <form method="post" action="/access-requests/{{.ID}}/decline" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}"><button type="submit" class="secondary">Decline</button></form>
       </td>
     </tr>
@@ -223,29 +224,48 @@
 
 <section>
   <h2>Give someone access</h2>
-  <form method="post" action="/sites/{{.Site.Name}}/access" class="inline">
+  <form method="post" action="/sites/{{.Site.Name}}/access" class="stack">
     <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}">
-    <label class="grow">Email (or subject) <input name="who" required maxlength="320" placeholder="researcher@university.edu" autocomplete="off"></label>
+    <label class="grow">Email (or subject) <input name="who" required maxlength="320" placeholder="person@example.org" autocomplete="off"></label>
     <label>Role
       <select name="role">
-        <option value="user" selected>Site user (may launch)</option>
-        <option value="admin">Site admin (may launch and manage access)</option>
+        <option value="user" selected>Site user (launches what's approved)</option>
+        <option value="admin">Site admin (launches anything, manages access)</option>
       </select>
     </label>
+    {{if .IsAdmin}}
+    <fieldset class="choices">
+      <legend>What a site user may launch</legend>
+      {{template "approval-grid" .NewGrid}}
+    </fieldset>
+    {{else}}<p class="hint">You're acting as a pool operator: you can add someone, but only a site admin of {{.Site.Name}} can approve what they launch.</p>{{end}}
     <button type="submit">Add</button>
   </form>
-  <p class="hint">This also lets them sign in to the hub. Someone who hasn't signed in yet gets access when they first sign in with that verified email.</p>
+  <p class="hint">Someone with nothing approved can sign in and ask. Adding a person again adds to what they have. This also lets them sign in to the hub. Someone who hasn't signed in yet gets access when they first sign in with that verified email.</p>
 </section>
 
 <section>
   <h2>Who may use {{.Site.Name}}</h2>
+  {{if and $op (not .IsAdmin)}}<form method="post" action="/sites/{{.Site.Name}}/access" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}"><input type="hidden" name="who" value="{{$me}}"><input type="hidden" name="role" value="admin"><button type="submit">Make me a site admin</button> <span class="hint">You can then approve what people launch here. The site's admins can see it and undo it.</span></form>{{end}}
   {{with .Members}}
   <table>
-    <tr><th>Who</th><th>Role</th><th>Added</th><th></th></tr>
+    <tr><th>Who</th><th>Role</th><th>May launch</th><th>Added</th><th></th></tr>
     {{range .}}
     <tr>
       <td><strong>{{.Display}}</strong>{{if .Suspended}} <span class="state suspended">suspended</span>{{end}}<br><code class="fp hint">{{.Sub}}</code></td>
       <td>{{if eq .Role "admin"}}<span class="kind invited">site admin</span>{{else if eq .Role "operator"}}<span class="kind local">pool operator</span> <span class="hint">by default</span>{{else}}<span class="kind local">site user</span>{{end}}</td>
+      <td>
+        {{if ne .Role "user"}}<span class="hint">anything here</span>
+        {{else if not $.Data.IsAdmin}}{{approvals .Approvals}}
+        {{else}}<details>
+          <summary>{{approvals .Approvals}} <span class="hint">change</span></summary>
+          <form method="post" action="/sites/{{$.Data.Site.Name}}/approvals" class="stack">
+            <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}"><input type="hidden" name="sub" value="{{.Sub}}">
+            {{template "approval-grid" (index $.Data.Grids .Sub)}}
+            <button type="submit">Save</button>
+          </form>
+        </details>{{end}}
+      </td>
       <td title="{{ts .AddedAt}}">{{ago .AddedAt}} <span class="hint">by {{.AddedBy}}</span></td>
       <td class="actions">
         {{if eq .Role "admin"}}
@@ -261,18 +281,19 @@
     {{end}}
   </table>
   {{else}}<p class="empty">Nobody yet.</p>{{end}}
-  <p class="hint">Removing someone stops any sessions they have here.{{if .IsAdmin}} Because you're a site admin, a pool operator can't add them back; only a site admin can.{{end}}</p>
+  <p class="hint">Removing someone, or unticking an app or size, stops the sessions they have here that they may no longer launch.{{if .IsAdmin}} Because you're a site admin, a pool operator can't add them back; only a site admin can.{{end}}</p>
 </section>
 
 {{with .Pending}}
 <section>
   <h2>Waiting for a first sign-in</h2>
   <table>
-    <tr><th>Email</th><th>Role</th><th>Added by</th><th>Expires</th><th></th></tr>
+    <tr><th>Email</th><th>Role</th><th>May launch</th><th>Added by</th><th>Expires</th><th></th></tr>
     {{range .}}
     <tr>
       <td>{{.Email}}</td>
       <td>{{if eq .Role "admin"}}site admin{{else}}site user{{end}}</td>
+      <td>{{if eq .Role "admin"}}anything here{{else}}{{approvals .Approvals}}{{end}}</td>
       <td>{{.AddedBy}}</td>
       <td title="{{ts .ExpiresAt}}">{{until .ExpiresAt}}</td>
       <td><form method="post" action="/access/pending/{{.ID}}/cancel"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}"><button type="submit" class="secondary">Withdraw</button></form></td>
@@ -297,8 +318,8 @@
 <details class="history">
   <summary>Past access requests <span class="hint">({{len .}})</span></summary>
   <table>
-    <tr><th>Who</th><th>Status</th><th>Asked</th></tr>
-    {{range .}}<tr><td title="{{.Sub}}">{{.Display}}</td><td><span class="state {{.State}}">{{.State}}</span>{{with .DecidedBy}} <span class="hint">by {{.}}</span>{{end}}{{with .DecisionNote}} <span class="hint">· {{.}}</span>{{end}}</td><td title="{{ts .RequestedAt}}">{{ago .RequestedAt}}</td></tr>{{end}}
+    <tr><th>Who</th><th>Wanted</th><th>Status</th><th>Asked</th></tr>
+    {{range .}}<tr><td title="{{.Sub}}">{{.Display}}</td><td>{{template "asked-for" .}}</td><td><span class="state {{.State}}">{{.State}}</span>{{with .DecidedBy}} <span class="hint">by {{.}}</span>{{end}}{{with .DecisionNote}} <span class="hint">· {{.}}</span>{{end}}</td><td title="{{ts .RequestedAt}}">{{ago .RequestedAt}}</td></tr>{{end}}
   </table>
 </details>
 {{end}}
@@ -356,7 +377,7 @@
   <p class="hint">What Public Pool sessions use at {{.Site.Name}} now, against what its Ready nodes hold (or its limit for everyone together, when it doesn't report its nodes). The nodes are shared with anything else the cluster runs, so this is an upper bound, not what's free.</p>
   <dl class="fields">
     <dt>Health</dt><dd><span class="phase {{.Health}}">{{.Health}}</span>{{if and (ne .Health "Ready") (ne .Health "Unreachable")}} <strong>No sessions launch here until every gating and blocking preflight check passes.</strong>{{end}}</dd>
-    {{with .Problems}}<dt>Failing checks</dt><dd><ul>{{range .}}<li><code>{{.ID}}</code> {{.Result}}: {{.Reason}}</li>{{end}}</ul><span class="hint">The site's agent logs each check's details and what to fix (<code>kubectl logs</code> on the agent; install/docs/preflight.md). Preflight runs again every couple of minutes while the site isn't Ready.</span></dd>{{end}}
+    {{with .Problems}}<dt>Failing checks</dt><dd><ul>{{range .}}<li><code>{{.ID}}</code> {{.Result}}: {{.Reason}}</li>{{end}}</ul><span class="hint">The site's agent logs each check's details and what to fix (<code>kubectl logs</code> on the agent; docs/preflight.md). Preflight runs again every couple of minutes while the site isn't Ready.</span></dd>{{end}}
     <dt>Nodes</dt><dd>{{with .Capacity}}{{.Nodes}} ready node{{if ne .Nodes 1}}s{{end}}: {{cpu .CPU}} CPU, {{memory .Memory}} memory{{range $k, $v := .GPUs}}, {{$v}} × <code>{{$k}}</code>{{end}}{{else}}<span class="hint">not reported (the site's <code>engine.site.capacity.reportNodes</code> is off, or its agent is older)</span>{{end}}</dd>
     <dt>Site admins</dt><dd>{{with .Site.Contacts}}{{join . ", "}}{{else}}<span class="hint">none</span>{{end}}</dd>
     <dt>Joined</dt><dd><span title="{{ts .Site.EnrolledAt}}">{{ago .Site.EnrolledAt}}</span>{{with .Site.ApprovedBy}} <span class="hint">approved by {{.}}</span>{{end}}</dd>
@@ -375,4 +396,13 @@
 </section>
 {{end}}
 {{end}}
+{{end}}
+
+{{define "approval-grid"}}
+<table class="approvals">
+  <tr><th>App</th><th>Any size</th>{{range .Sizes}}<th>{{.}}</th>{{end}}</tr>
+  {{range .Rows}}{{$row := .}}
+  <tr><td>{{.Title}}</td>{{range .Cells}}<td>{{if .Value}}<input type="checkbox" name="approve" value="{{.Value}}" aria-label="{{$row.Title}}, {{if eq .Size "*"}}any size{{else}}{{.Size}}{{end}}"{{if .On}} checked{{end}}>{{end}}</td>{{end}}</tr>
+  {{end}}
+</table>
 {{end}}

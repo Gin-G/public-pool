@@ -1,0 +1,117 @@
+{{- /*
+Routes the hub's public listener (platform.ingress.hubHost) and agent
+listener (platform.ingress.agentHost). The internal listener is never routed.
+
+/app and /api on the hub host go to the product services. The sessions hosts
+(engine.hub.tunnel.sessionHost), in their own Ingress, go to the hub, which
+serves each tunneled session under /s/<id>/ (ADR-0018), on its own site's
+host (ADR-0029): with {site} in sessionHost and no sessionSites, a
+"*.<domain>" rule (an Ingress rule, not wildcard DNS: the hub answers only
+for active sites' hosts, and hub hosts, listed exactly, take precedence).
+
+ExternalDNS (ADR-0029 §6): platform.dns.externalDNS.annotations go on the hub
+Ingress, so the hub and agent hosts are published from its rules. The
+sessions Ingress is hidden from ExternalDNS (its controller annotation names
+another controller) whenever it has the "*.<domain>" rule or the hub keeps
+per-site records itself (sessionRecords), so no wildcard record is ever made.
+
+HTTPS only (ADR-0027): TLS comes from platform.ingress.tls.existingSecret, or
+with tls.certManager.enabled from cert-manager's ingress-shim (the issuer
+annotation; certificates in <hub>-tls and <hub>-sessions-tls). validate.yaml
+refuses neither. The hub redirects or refuses requests the ingress received
+over plain HTTP (X-Forwarded-Proto) and sends HSTS.
+
+TODO: Gateway API HTTPRoutes (mode=gatewayAPI).
+*/ -}}
+{{- if and (include "public-pool.isHub" .) (eq .Values.platform.ingress.mode "ingress") }}
+{{- $name := include "public-pool.hubName" . }}
+{{- $ing := .Values.platform.ingress }}
+{{- $cm := $ing.tls.certManager }}
+{{- $useCM := and $cm.enabled (not $ing.tls.existingSecret) }}
+{{- $annotations := $ing.annotations | default dict }}
+{{- if $useCM }}
+{{- $key := ternary "cert-manager.io/cluster-issuer" "cert-manager.io/issuer" (eq ($cm.issuerRef.kind | default "ClusterIssuer") "ClusterIssuer") }}
+{{- $annotations = merge (dict $key $cm.issuerRef.name) ($cm.annotations | default dict) $annotations }}
+{{- end }}
+{{- $edns := .Values.platform.dns.externalDNS }}
+{{- $hubAnnotations := merge (dict) $annotations ($edns.annotations | default dict) }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}
+  namespace: {{ include "public-pool.systemNamespace" . }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hub
+  {{- with $hubAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $ing.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  tls:
+    - hosts: [{{ include "public-pool.hubHost" . | quote }}, {{ include "public-pool.agentHost" . | quote }}]
+      secretName: {{ ternary (printf "%s-tls" $name) $ing.tls.existingSecret $useCM }}
+  rules:
+    - host: {{ include "public-pool.hubHost" . | quote }}
+      http:
+        paths:
+          - path: /app
+            pathType: Prefix
+            backend: { service: { name: {{ include "public-pool.fullname" . }}-services, port: { name: http } } }
+          - path: /api
+            pathType: Prefix
+            backend: { service: { name: {{ include "public-pool.fullname" . }}-services, port: { name: http } } }
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: {{ $name }}-public, port: { name: http } } }
+    - host: {{ include "public-pool.agentHost" . | quote }}
+      http:
+        paths:
+          - path: {{ "/engine/v1/" | quote }}
+            pathType: Prefix
+            backend: { service: { name: {{ $name }}-agent, port: { name: http } } }
+{{- if .Values.engine.hub.tunnel.enabled }}
+{{- $hosts := include "public-pool.sessionIngressHosts" . | fromYamlArray }}
+{{- $wildcard := hasPrefix "*." (first $hosts) }}
+{{- $sessAnnotations := $annotations }}
+{{- if or $wildcard (include "public-pool.sessionRecords" . | fromJson).enabled }}
+{{- /* ExternalDNS skips objects whose controller annotation isn't its own ("dns-controller"). */}}
+{{- $sessAnnotations = merge (dict "external-dns.alpha.kubernetes.io/controller" "public-pool-hub") $annotations }}
+{{- else }}
+{{- $sessAnnotations = merge (dict) $annotations (omit ($edns.annotations | default dict) "external-dns.alpha.kubernetes.io/hostname") }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}-sessions
+  namespace: {{ include "public-pool.systemNamespace" . }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hub
+  {{- with $sessAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $ing.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  tls:
+    - hosts:
+        {{- toYaml $hosts | nindent 8 }}
+      secretName: {{ ternary (printf "%s-sessions-tls" $name) ($ing.tls.sessionsExistingSecret | default $ing.tls.existingSecret) $useCM }}
+  rules:
+    {{- range $hosts }}
+    - host: {{ . | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: {{ $name }}-public, port: { name: http } } }
+    {{- end }}
+{{- end }}
+{{- end }}

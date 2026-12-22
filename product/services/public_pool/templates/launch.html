@@ -98,12 +98,12 @@
     <li><a class="tile{% if not o.launchable %} off{% endif %}" href="/app/sites/{{ o.site }}">
       <div class="tile-head"><strong>{{ o.site }}</strong> <span class="phase {{ o.health }}">{{ o.health }}</span>{% if not o.connected %} <span class="hint">not connected</span>{% endif %}</div>
       {{ gauges(o.gauges) }}
-      <div class="tile-foot hint">{% if o.launchable %}{{ o.templates | length }} app{% if o.templates | length != 1 %}s{% endif %}{% if o.usage %} · you have {{ o.usage.sessions }} session{% if o.usage.sessions != 1 %}s{% endif %} here{% endif %}{% elif not o.access %}You can't launch here{% elif o.cordoned %}Closed for maintenance{% elif not o.templates %}No apps offered{% elif not o.connected %}Agent not connected{% else %}Not taking sessions: safety checks failing{% endif %}</div>
+      <div class="tile-foot hint">{% if o.launchable %}{{ o.templates | length }} app{% if o.templates | length != 1 %}s{% endif %}{% if o.usage %} · you have {{ o.usage.sessions }} session{% if o.usage.sessions != 1 %}s{% endif %} here{% endif %}{% elif not o.access %}You can't launch here{% elif o.cordoned %}Closed for maintenance{% elif not o.templates %}{% if o.askable %}Nothing approved for you yet{% else %}No apps offered{% endif %}{% elif not o.connected %}Agent not connected{% else %}Not taking sessions: safety checks failing{% endif %}</div>
     </a></li>
     {% endfor %}
   </ul>
   {% else %}
-  <p class="empty">You don't have access to any site yet. <a href="/my">Ask a site for access</a>; its admins or a pool operator decide.</p>
+  <p class="empty">You don't have access to any site yet. <a href="/my?tab=sites#ask">Ask for an app</a>; the site's admins decide.</p>
   {% endif %}
 </section>
 
@@ -115,5 +115,5 @@
   <p class="empty">No sessions yet. Pick an app above to launch one.</p>
   {% endif %}
 </section>
-<p class="hint">You run as your own account at each site (its identity map decides). Sessions keep running until you stop them. Need another site? <a href="/my">Ask for access</a>.</p>
+<p class="hint">You run as your own account at each site (its identity map decides). Sessions keep running until you stop them. Need another app, size or site? <a href="/my?tab=sites#ask">Ask for it</a>.</p>
 {% endblock %}

@@ -3,14 +3,14 @@
 
 // Package tunnel — hub side of the agent-initiated reverse tunnel.
 //
-// Phase 0 skeleton: no business logic yet.
+// Agents open one outbound WebSocket (yamux inside); the hub serves each
+// session at /s/<route>/ on its own site's host through it (ADR-0003,
+// ADR-0018, ADR-0029), only for the login that owns the session (ADR-0023).
 //
-// TODO(ADR-0003): accept agent tunnels (openTunnel), route per-workload hosts
-// to the owning site's tunnel, TLS termination model, backpressure, and
-// behavior when a site vanishes. Core, not optional (Phase 2 Codespaces sites).
-//
-// Design: docs/adr/0003-session-ingress.md
+// A tunnel lives in the memory of the hub replica the agent reached. The
+// other replicas find that one in the database and open their streams
+// through it (replicas.go, ADR-0038).
 //
 // Boundary: this package is part of the generic engine and must never import
-// github.com/Gin-G/public-pool-src/product/... (ADR-0001).
+// github.com/Gin-G/public-pool/product/... (ADR-0001).
 package tunnel

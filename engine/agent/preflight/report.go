@@ -21,7 +21,7 @@ type Result struct {
 	Duration time.Duration
 }
 
-// Phase is the site phase derived from a report (install/docs/preflight.md "Results in SiteOffer").
+// Phase is the site phase derived from a report (docs/preflight.md "Results in SiteOffer").
 type Phase string
 
 const (
@@ -57,7 +57,7 @@ func (r *Report) Phase() Phase {
 	return p
 }
 
-// ExitCode: 1 if a blocking check did not pass (the CLI contract in install/docs/preflight.md), else 0.
+// ExitCode: 1 if a blocking check did not pass (the CLI contract in docs/preflight.md), else 0.
 func (r *Report) ExitCode() int {
 	if r.Phase() == PhaseNotReady {
 		return 1

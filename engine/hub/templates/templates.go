@@ -35,8 +35,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/Gin-G/public-pool-src/engine/hub/store"
-	"github.com/Gin-G/public-pool-src/engine/imageref"
+	"github.com/Gin-G/public-pool/engine/hub/store"
+	"github.com/Gin-G/public-pool/engine/imageref"
 )
 
 var (
@@ -374,13 +374,34 @@ func (s *Service) SaveConsole(ctx context.Context, actor, site string, t Templat
 		action := "templates.update"
 		if create {
 			action = "templates.create"
+			// Approvals left from an earlier template of this name aren't for this one.
+			if err := dropApprovals(ctx, tx, site, t.Name, s.now()); err != nil {
+				return err
+			}
 		}
 		return store.Audit(ctx, tx, actor, action, site, false, map[string]any{"template": t.Name, "kind": t.Kind, "image": t.Image})
 	})
 }
 
-// DeleteConsole removes one of a site's console templates. Running sessions
-// keep running.
+// dropApprovals forgets who was approved for a template, and who asked
+// (ADR-0037), so that a later template of the same name starts with none.
+func dropApprovals(ctx context.Context, tx pgx.Tx, site, name string, now time.Time) error {
+	for _, q := range []string{
+		"DELETE FROM engine.template_approvals WHERE site_name = $1 AND template = $2",
+		`UPDATE engine.pending_access SET approvals = coalesce((SELECT jsonb_agg(a) FROM jsonb_array_elements(approvals) a
+			WHERE a->>'template' <> $2), '[]') WHERE site_name = $1`,
+	} {
+		if _, err := tx.Exec(ctx, q, site, name); err != nil {
+			return err
+		}
+	}
+	_, err := tx.Exec(ctx, `UPDATE engine.access_requests SET state = 'declined', decided_at = $3, decided_by = 'system', decision_note = 'the app was removed'
+		WHERE site_name = $1 AND template = $2 AND state = 'pending'`, site, name, now)
+	return err
+}
+
+// DeleteConsole removes one of a site's console templates, and everyone's
+// approvals for it. Running sessions keep running.
 func (s *Service) DeleteConsole(ctx context.Context, actor, site, name string) error {
 	return s.Store.InTx(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, "DELETE FROM engine.site_templates WHERE site_name = $1 AND name = $2 AND spec IS NOT NULL", site, name)
@@ -389,6 +410,9 @@ func (s *Service) DeleteConsole(ctx context.Context, actor, site, name string) e
 		}
 		if tag.RowsAffected() == 0 {
 			return ErrNotFound
+		}
+		if err := dropApprovals(ctx, tx, site, name, s.now()); err != nil {
+			return err
 		}
 		return store.Audit(ctx, tx, actor, "templates.delete", site, false, map[string]any{"template": name})
 	})

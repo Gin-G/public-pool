@@ -1,0 +1,31 @@
+# Public Pool — example static identity map (provider `static`).
+# Load into the ConfigMap/Secret referenced by
+# publicPool.identityMapping.static.ref. Rules: docs/identity-mapping.md §4.1.
+apiVersion: public-pool.io/v1alpha1
+kind: StaticIdentityMap
+version: "2026-11-16.1"          # bump on every change; recorded in the site audit log
+uidFloor: 1000
+users:
+  - sub: "248289761001"                # the person's OIDC subject: they see it under My sites in the hub console
+    username: jdoe
+    uid: 20001
+    gid: 20001
+    supplementalGroups: [30010, 30042]
+    home: /home/jdoe             # optional; only used if publicPool.sessions.homeMount.enabled
+  - sub: "248289761002"
+    username: asmith
+    uid: 20002
+    gid: 20002
+    supplementalGroups: [30010]
+  - sub: "preflight"              # preflight-only identity (docs/preflight.md); never usable for sessions
+    preflight: true
+    username: pp-preflight
+    uid: 20999
+    gid: 20999
+    supplementalGroups: [30042]
+groups:                          # every gid used above must appear here
+  - { name: jdoe,         gid: 20001 }
+  - { name: asmith,       gid: 20002 }
+  - { name: pp-preflight, gid: 20999 }
+  - { name: media-team,   gid: 30010 }
+  - { name: data-readers, gid: 30042 }

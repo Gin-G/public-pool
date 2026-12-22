@@ -13,15 +13,15 @@ import (
 	"strings"
 	"time"
 
-	engineconfig "github.com/Gin-G/public-pool-src/engine/config"
-	"github.com/Gin-G/public-pool-src/engine/hub/access"
-	"github.com/Gin-G/public-pool-src/engine/hub/enrollment"
-	"github.com/Gin-G/public-pool-src/engine/hub/limits"
-	"github.com/Gin-G/public-pool-src/engine/hub/mail"
-	"github.com/Gin-G/public-pool-src/engine/hub/maintenance"
-	"github.com/Gin-G/public-pool-src/engine/hub/store"
-	"github.com/Gin-G/public-pool-src/engine/hub/templates"
-	"github.com/Gin-G/public-pool-src/engine/hub/workorders"
+	engineconfig "github.com/Gin-G/public-pool/engine/config"
+	"github.com/Gin-G/public-pool/engine/hub/access"
+	"github.com/Gin-G/public-pool/engine/hub/enrollment"
+	"github.com/Gin-G/public-pool/engine/hub/limits"
+	"github.com/Gin-G/public-pool/engine/hub/mail"
+	"github.com/Gin-G/public-pool/engine/hub/maintenance"
+	"github.com/Gin-G/public-pool/engine/hub/store"
+	"github.com/Gin-G/public-pool/engine/hub/templates"
+	"github.com/Gin-G/public-pool/engine/hub/workorders"
 )
 
 // People and site access (ADR-0017):
@@ -44,6 +44,7 @@ func (c *Console) registerPeople(mux *http.ServeMux) {
 	mux.HandleFunc("GET /sites/{name}", c.signedIn(c.sitePage))
 	mux.HandleFunc("POST /sites/{name}/access", c.fresh(c.form, c.grantSite))
 	mux.HandleFunc("POST /sites/{name}/access/remove", c.fresh(c.form, c.revokeSite))
+	mux.HandleFunc("POST /sites/{name}/approvals", c.fresh(c.form, c.setApprovals))
 	mux.HandleFunc("POST /access-requests/{id}/approve", c.fresh(c.form, c.decideAccess(true)))
 	mux.HandleFunc("POST /access-requests/{id}/decline", c.fresh(c.form, c.decideAccess(false)))
 
@@ -136,7 +137,7 @@ func (c *Console) addPerson(w http.ResponseWriter, r *http.Request, s *Session) 
 	}
 	launch := ""
 	if len(sites) > 0 {
-		launch = " and may launch at " + strings.Join(sites, ", ")
+		launch = " and are a site user at " + strings.Join(sites, ", ")
 	}
 	var msg string
 	switch {
@@ -146,6 +147,9 @@ func (c *Console) addPerson(w http.ResponseWriter, r *http.Request, s *Session) 
 		msg = "They were already a member."
 	default:
 		msg = "Added. They can sign in now" + launch + "."
+	}
+	if launch != "" {
+		msg += " Each site's admins approve what they may launch there."
 	}
 	if refusal != "" {
 		http.Redirect(w, r, withError(withFlash(to, msg), "Not added at "+refusal), http.StatusSeeOther)
@@ -167,7 +171,7 @@ func (c *Console) pendingNote(ctx context.Context, s *Session, email, what strin
 %[1]s gave you %[2]s.
 
 Sign in at %[3]s/my with %[4]s. From there you can launch
-sessions at the sites you have access to (%[3]s/app/).
+the apps a site's admins approved for you (%[3]s/app/), and ask for others.
 
 This is good for %[5]d days. Nothing in this message is secret: signing in
 is what proves who you are.
@@ -244,9 +248,13 @@ func (c *Console) cancelPending(w http.ResponseWriter, r *http.Request, s *Sessi
 // --- sites: who may use them -------------------------------------------------------
 
 type siteData struct {
-	Site     enrollment.Site
-	Members  []access.SiteMember
-	Pending  []access.Pending
+	Site    enrollment.Site
+	Members []access.SiteMember
+	Pending []access.Pending
+	// Grids: the approvals table of each site user, by subject; NewGrid is
+	// the empty one, for the Give access form (ADR-0037).
+	Grids    map[string]approvalGrid
+	NewGrid  approvalGrid
 	Requests []access.Request // pending
 	Past     []access.Request // decided, newest first
 	Denials  []access.Denial
@@ -353,6 +361,13 @@ func (c *Console) sitePage(w http.ResponseWriter, r *http.Request, s *Session) {
 					}
 				}
 				d.Templates, err = c.cfg.Templates.ForSite(ctx, name, caps)
+				d.NewGrid = newApprovalGrid(nil, d.Templates, d.Sizes)
+				d.Grids = map[string]approvalGrid{}
+				for _, m := range d.Members {
+					if m.Role == access.RoleUser {
+						d.Grids[m.Sub] = newApprovalGrid(m.Approvals, d.Templates, d.Sizes)
+					}
+				}
 			}
 			d.ConsoleKinds, d.Registries, d.RequireDigest = caps.ConsoleKinds(), caps.AllowedRegistries, caps.RequireDigest
 			if err == nil {
@@ -420,7 +435,8 @@ func (c *Console) grantSite(w http.ResponseWriter, r *http.Request, s *Session) 
 	site := r.PathValue("name")
 	to := back(r, "/sites/"+url.PathEscape(site))
 	role := r.FormValue("role")
-	res, err := c.access.Grant(r.Context(), s.Sub, s.Roles, site, r.FormValue("who"), role)
+	list := approvalsFrom(r)
+	res, err := c.access.Grant(r.Context(), s.Sub, s.Roles, site, r.FormValue("who"), role, list...)
 	if c.accessError(w, r, "grantSite", err, to) {
 		return
 	}
@@ -429,9 +445,16 @@ func (c *Console) grantSite(w http.ResponseWriter, r *http.Request, s *Session) 
 		what = "site admin"
 	}
 	msg := "Added as " + what + "."
+	if role == access.RoleUser {
+		if len(list) > 0 {
+			msg = "Saved. They're a site user, approved for what you ticked (and anything they had)."
+		} else {
+			msg += " They can't launch anything until a site admin approves an app for them."
+		}
+	}
 	switch {
 	case res.Already:
-		msg = "They already had that role."
+		msg = "They already had that."
 	case res.Pending():
 		msg = c.pendingNote(r.Context(), s, res.Email, fmt.Sprintf("access to site %s on %s (%s)", site, c.cfg.DisplayName, what))
 	}
@@ -448,7 +471,7 @@ func (c *Console) revokeSite(w http.ResponseWriter, r *http.Request, s *Session)
 	}
 	msg := "Removed from the site; any sessions they had here are being stopped."
 	if role == access.RoleAdmin {
-		msg = "They're a site user now, no longer an admin."
+		msg = "They're a site user now, no longer an admin, and may launch only what's approved for them below."
 	}
 	if r.FormValue("sub") == s.Sub && !s.Operator {
 		http.Redirect(w, r, withFlash("/my", msg), http.StatusSeeOther)
@@ -465,19 +488,12 @@ func (c *Console) decideAccess(approve bool) handler {
 			return
 		}
 		msg := q.Display() + " may use " + q.Site + " now."
+		if q.Template != "" {
+			msg = q.Display() + " may launch " + q.Template + " (" + q.Size + ") at " + q.Site + " now."
+		}
 		if !approve {
 			msg = "Declined."
 		}
 		http.Redirect(w, r, withFlash(to, msg), http.StatusSeeOther)
 	}
-}
-
-// --- everyone: ask for access ----------------------------------------------------------
-
-func (c *Console) requestAccess(w http.ResponseWriter, r *http.Request, s *Session) {
-	q, err := c.access.RequestAccess(r.Context(), s.Sub, r.FormValue("site"), r.FormValue("note"))
-	if c.accessError(w, r, "requestAccess", err, "/my") {
-		return
-	}
-	http.Redirect(w, r, withFlash("/my", "Asked for access to "+q.Site+". Its admins (or a pool operator) will decide."), http.StatusSeeOther)
 }

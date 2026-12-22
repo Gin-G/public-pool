@@ -27,71 +27,159 @@ import (
 	"github.com/coder/websocket"
 	"github.com/hashicorp/yamux"
 
-	"github.com/Gin-G/public-pool-src/engine/api"
+	"github.com/Gin-G/public-pool/engine/api"
 )
 
 // ErrNoTunnel: the site's agent isn't connected.
 var ErrNoTunnel = errors.New("the site isn't connected")
 
-// Registry holds each site's tunnel.
+// Registry holds the tunnels open to this hub process.
 type Registry struct {
 	Log *slog.Logger
+	// Replica, if set, reaches tunnels that other hub replicas hold (ADR-0038).
+	Replica *Replica
 
-	mu    sync.Mutex
-	sites map[string]*yamux.Session
+	mu       sync.Mutex
+	sites    map[string]held
+	draining bool
 }
 
-func (g *Registry) set(site string, s *yamux.Session) {
+// held is one site's tunnel. generation orders a site's tunnels across
+// replicas (0 without a Replica).
+type held struct {
+	*yamux.Session
+	site       string
+	generation int64
+}
+
+// attach makes sess the site's tunnel, here and for the other replicas.
+func (g *Registry) attach(ctx context.Context, site string, sess *yamux.Session) (held, error) {
+	h := held{Session: sess, site: site}
+	if g.Replica != nil {
+		ctx, cancel := context.WithTimeout(ctx, streamTimeout)
+		defer cancel()
+		var err error
+		if h.generation, err = g.Replica.claim(ctx, site); err != nil {
+			return h, err
+		}
+	}
+	g.set(h)
+	return h, nil
+}
+
+func (g *Registry) set(h held) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.sites == nil {
-		g.sites = map[string]*yamux.Session{}
+		g.sites = map[string]held{}
 	}
-	if old := g.sites[site]; old != nil && old != s {
+	if old, ok := g.sites[h.site]; ok && old.Session != h.Session {
+		if old.generation > h.generation {
+			_ = h.Close() // two opened at once, and this is the older one
+			return
+		}
 		_ = old.Close() // a reconnecting agent replaces its old tunnel
 	}
-	g.sites[site] = s
-}
-
-func (g *Registry) drop(site string, s *yamux.Session) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.sites[site] == s {
-		delete(g.sites, site)
+	g.sites[h.site] = h
+	if g.draining {
+		_ = h.Close()
 	}
 }
 
-// ConnectedSites lists the sites whose agent has a live tunnel.
-func (g *Registry) ConnectedSites() []string {
+func (g *Registry) drop(h held) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	var out []string
-	for site, s := range g.sites {
-		if !s.IsClosed() {
-			out = append(out, site)
+	if g.sites[h.site].Session == h.Session {
+		delete(g.sites, h.site)
+	}
+}
+
+// all lists the live tunnels.
+func (g *Registry) all() []held {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out []held
+	for _, h := range g.sites {
+		if !h.IsClosed() {
+			out = append(out, h)
 		}
 	}
 	return out
 }
 
-// Connected reports whether a site's agent has a live tunnel.
-func (g *Registry) Connected(site string) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	s := g.sites[site]
-	return s != nil && !s.IsClosed()
+// ConnectedSites lists the sites whose agent has a live tunnel to this
+// replica.
+func (g *Registry) ConnectedSites() []string {
+	var out []string
+	for _, h := range g.all() {
+		out = append(out, h.site)
+	}
+	return out
 }
 
-// Dial opens a stream to a route at a site.
-func (g *Registry) Dial(ctx context.Context, site, route string) (net.Conn, error) {
+// Reachable lists the sites a session can be opened at: those with a live
+// tunnel to this replica or, with a Replica, to any.
+func (g *Registry) Reachable(ctx context.Context) ([]string, error) {
+	out := g.ConnectedSites()
+	if g.Replica == nil {
+		return out, nil
+	}
+	more, err := g.Replica.connected(ctx)
+	return append(out, more...), err
+}
+
+// Drain closes every tunnel and refuses new ones, so that agents reconnect
+// to another replica while this one stops.
+func (g *Registry) Drain(ctx context.Context) error {
 	g.mu.Lock()
-	s := g.sites[site]
+	g.draining = true
 	g.mu.Unlock()
-	if s == nil || s.IsClosed() {
-		streams.WithLabelValues(site, "no_tunnel").Inc()
+	for _, h := range g.all() {
+		_ = h.Close()
+	}
+	if g.Replica == nil {
+		return nil
+	}
+	return g.Replica.leave(ctx)
+}
+
+func (g *Registry) isDraining() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.draining
+}
+
+// Dial opens a stream to a route at a site, through this replica's tunnel
+// or else the replica that holds it.
+func (g *Registry) Dial(ctx context.Context, site, route string) (net.Conn, error) {
+	c, err := g.dialLocal(ctx, site, route)
+	if g.Replica == nil || !errors.Is(err, ErrNoTunnel) {
+		return c, err
+	}
+	c, err = g.Replica.dial(ctx, site, route)
+	switch {
+	case err == nil:
+		forwarded.WithLabelValues(site, "ok").Inc()
+	case errors.Is(err, ErrNoTunnel):
+		forwarded.WithLabelValues(site, "no_tunnel").Inc()
+	default:
+		forwarded.WithLabelValues(site, "error").Inc()
+	}
+	return c, err
+}
+
+// dialLocal opens a stream through a tunnel this replica holds.
+func (g *Registry) dialLocal(ctx context.Context, site, route string) (net.Conn, error) {
+	g.mu.Lock()
+	h, ok := g.sites[site]
+	g.mu.Unlock()
+	if !ok || h.IsClosed() {
+		if g.Replica == nil {
+			streams.WithLabelValues(site, "no_tunnel").Inc()
+		}
 		return nil, ErrNoTunnel
 	}
-	c, err := s.OpenStream()
+	c, err := h.OpenStream()
 	if err != nil {
 		streams.WithLabelValues(site, "no_tunnel").Inc()
 		return nil, fmt.Errorf("%w: %v", ErrNoTunnel, err)
@@ -99,7 +187,7 @@ func (g *Registry) Dial(ctx context.Context, site, route string) (net.Conn, erro
 	if dl, ok := ctx.Deadline(); ok {
 		_ = c.SetDeadline(dl)
 	} else {
-		_ = c.SetDeadline(time.Now().Add(15 * time.Second))
+		_ = c.SetDeadline(time.Now().Add(streamTimeout))
 	}
 	if _, err := fmt.Fprintf(c, "route %s\n", route); err != nil {
 		c.Close()
@@ -121,20 +209,23 @@ func (g *Registry) Dial(ctx context.Context, site, route string) (net.Conn, erro
 	_ = c.SetDeadline(time.Time{})
 	streams.WithLabelValues(site, "ok").Inc()
 	streamsOpen.Inc()
-	return &bufConn{Conn: c, r: br}, nil
+	return &bufConn{Conn: c, r: br, onClose: streamsOpen.Dec}, nil
 }
 
 // bufConn reads what the handshake's buffered reader already holds first.
 type bufConn struct {
 	net.Conn
-	r      *bufio.Reader
-	closed sync.Once
+	r       *bufio.Reader
+	closed  sync.Once
+	onClose func()
 }
 
 func (b *bufConn) Read(p []byte) (int, error) { return b.r.Read(p) }
 
 func (b *bufConn) Close() error {
-	b.closed.Do(streamsOpen.Dec)
+	if b.onClose != nil {
+		b.closed.Do(b.onClose)
+	}
 	return b.Conn.Close()
 }
 
@@ -156,6 +247,10 @@ func (h *AgentHandler) open(w http.ResponseWriter, r *http.Request) {
 	if !h.Auth(w, r, site) {
 		return
 	}
+	if h.Reg.isDraining() {
+		http.Error(w, "this hub replica is stopping: connect again", http.StatusServiceUnavailable)
+		return
+	}
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{})
 	if err != nil {
 		return
@@ -175,13 +270,25 @@ func (h *AgentHandler) open(w http.ResponseWriter, r *http.Request) {
 		_ = ws.Close(websocket.StatusInternalError, "yamux")
 		return
 	}
-	h.Reg.set(site, sess)
+	t, err := h.Reg.attach(ctx, site, sess)
+	if err != nil {
+		h.Reg.Log.Warn("claiming a site's tunnel", "site", site, "err", err)
+		_ = sess.Close() // the agent tries again
+		return
+	}
 	connections.WithLabelValues(site).Inc()
 	if h.Reg.Log != nil {
 		h.Reg.Log.Info("tunnel connected", "site", site)
 	}
 	<-sess.CloseChan()
-	h.Reg.drop(site, sess)
+	h.Reg.drop(t)
+	if rep := h.Reg.Replica; rep != nil {
+		rctx, stop := context.WithTimeout(ctx, streamTimeout)
+		if err := rep.release(rctx, site, t.generation); err != nil {
+			h.Reg.Log.Warn("giving up a site's tunnel", "site", site, "err", err)
+		}
+		stop()
+	}
 	if h.Reg.Log != nil {
 		h.Reg.Log.Info("tunnel closed", "site", site)
 	}

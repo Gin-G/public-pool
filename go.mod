@@ -1,7 +1,7 @@
 // Public Pool — single Go module for engine/ and product/ Go code.
 // Boundary rule: nothing under engine/ may import product/ (enforced in CI by
 // a depguard/import-boundary check; ADR-0001). Languages: ADR-0006.
-module github.com/Gin-G/public-pool-src
+module github.com/Gin-G/public-pool
 
 go 1.26.0
 
@@ -14,7 +14,6 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/prometheus/client_golang v1.24.0
 	golang.org/x/oauth2 v0.38.0
-	golang.org/x/time v0.15.0
 	k8s.io/api v0.37.2
 	k8s.io/apiextensions-apiserver v0.37.2
 	k8s.io/apimachinery v0.37.2
@@ -85,6 +84,7 @@ require (
 	golang.org/x/sys v0.47.0 // indirect
 	golang.org/x/term v0.45.0 // indirect
 	golang.org/x/text v0.41.0 // indirect
+	golang.org/x/time v0.15.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20260526163538-3dc84a4a5aaa // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260526163538-3dc84a4a5aaa // indirect
 	google.golang.org/grpc v1.82.1 // indirect

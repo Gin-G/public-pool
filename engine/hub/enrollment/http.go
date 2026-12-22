@@ -4,6 +4,7 @@
 package enrollment
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -11,14 +12,11 @@ import (
 	"net"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
-	"golang.org/x/time/rate"
-
-	"github.com/Gin-G/public-pool-src/engine/api"
-	"github.com/Gin-G/public-pool-src/engine/hub/store"
-	"github.com/Gin-G/public-pool-src/engine/proof"
+	"github.com/Gin-G/public-pool/engine/api"
+	"github.com/Gin-G/public-pool/engine/hub/store"
+	"github.com/Gin-G/public-pool/engine/proof"
 )
 
 // AgentAPI serves the enrollment operations on the agent listener.
@@ -35,9 +33,6 @@ type AgentAPI struct {
 	JoinBurst int
 	JoinEvery time.Duration
 	Log       *slog.Logger
-
-	mu       sync.Mutex
-	limiters map[string]*rate.Limiter
 }
 
 // Register adds the routes to mux.
@@ -59,7 +54,7 @@ const proofReplayWindow = 3 * proof.MaxSkew
 // nothing until an invited person confirms it in the console (ADR-0014).
 func (a *AgentAPI) startDevice(w http.ResponseWriter, r *http.Request) {
 	ip := a.clientIP(r)
-	if !a.allow(SourceNet(ip)) {
+	if !a.allow(r.Context(), SourceNet(ip)) {
 		writeProblem(w, http.StatusTooManyRequests, "Too many requests", "slow down and retry later", "RateLimited")
 		return
 	}
@@ -104,7 +99,7 @@ func (a *AgentAPI) startDevice(w http.ResponseWriter, r *http.Request) {
 // hub can see in the mounted local-site Secret; anyone else gets 404.
 func (a *AgentAPI) requestLocal(w http.ResponseWriter, r *http.Request) {
 	ip := a.clientIP(r)
-	if !a.allow(SourceNet(ip)) {
+	if !a.allow(r.Context(), SourceNet(ip)) {
 		writeProblem(w, http.StatusTooManyRequests, "Too many requests", "slow down and retry later", "RateLimited")
 		return
 	}
@@ -274,17 +269,10 @@ func (a *AgentAPI) verify(w http.ResponseWriter, r *http.Request) (*proof.Verifi
 	return v, true
 }
 
-// maxLimiters bounds how many source networks the limiter tracks.
-const maxLimiters = 10000
-
 // allow applies a per-source-network limit to code requests (default: a
-// burst of 5, then 1 every 6s); net is SourceNet of the caller. When the
-// table is full, networks whose limiter has refilled (idle ones) are
-// forgotten; if none are, new networks are refused until some are, so a
-// flood can't reset everyone's limits (ADR-0027 §4).
-func (a *AgentAPI) allow(net string) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+// burst of 5, then 1 every 6s); net is SourceNet of the caller. If the limit
+// can't be checked, the request is refused.
+func (a *AgentAPI) allow(ctx context.Context, net string) bool {
 	burst, every := a.JoinBurst, a.JoinEvery
 	if burst == 0 {
 		burst = 5
@@ -292,25 +280,11 @@ func (a *AgentAPI) allow(net string) bool {
 	if every == 0 {
 		every = 6 * time.Second
 	}
-	if a.limiters == nil {
-		a.limiters = map[string]*rate.Limiter{}
+	ok, err := a.Svc.Store.Allow(ctx, "join", net, burst, every)
+	if err != nil {
+		a.Log.Error("join rate limit", "err", err)
 	}
-	l, ok := a.limiters[net]
-	if !ok {
-		if len(a.limiters) >= maxLimiters {
-			for k, v := range a.limiters {
-				if v.Tokens() >= float64(burst) {
-					delete(a.limiters, k)
-				}
-			}
-			if len(a.limiters) >= maxLimiters {
-				return false
-			}
-		}
-		l = rate.NewLimiter(rate.Every(every), burst)
-		a.limiters[net] = l
-	}
-	return l.Allow()
+	return ok
 }
 
 func (a *AgentAPI) clientIP(r *http.Request) string {

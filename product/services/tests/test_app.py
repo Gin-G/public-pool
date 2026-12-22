@@ -115,9 +115,9 @@ class FakeHub:
         ]
 
     def caller(self, req: httpx.Request) -> str | None:
-        """Reads are for the person signed in with X-RP-Session (ADR-0027)."""
+        """Reads are for the person signed in with X-PP-Session (ADR-0027)."""
         assert "owner" not in req.url.params, "reads never name an owner"
-        u = USERS.get(req.headers.get("x-rp-session", ""))
+        u = USERS.get(req.headers.get("x-pp-session", ""))
         return u["sub"] if u else None
 
     def handler(self, req: httpx.Request) -> httpx.Response:
@@ -233,13 +233,13 @@ def env(tmp_path):
     token.write_text("sa-token\n")
     fake = FakeHub()
     hub = HubClient(
-        "http://rp-hub-internal.public-pool.svc",
+        "http://pp-hub-internal.public-pool.svc",
         str(token),
         transport=httpx.MockTransport(fake.handler),
     )
     app = create_app(
         Settings(
-            hub_internal_url="http://rp-hub-internal.public-pool.svc",
+            hub_internal_url="http://pp-hub-internal.public-pool.svc",
             token_file=str(token),
             public_url=PUBLIC,
         ),
@@ -839,8 +839,8 @@ def test_https_only(env):
 def test_settings_refuse_plain_http_outside_the_cluster(tmp_path):
     ok = {"token_file": "t", "public_url": PUBLIC}
     for url in (
-        "http://rp-hub-internal.public-pool.svc",
-        "http://rp-hub-internal.public-pool.svc.cluster.local:8080",
+        "http://pp-hub-internal.public-pool.svc",
+        "http://pp-hub-internal.public-pool.svc.cluster.local:8080",
         "https://hub.example.org",
     ):
         Settings(hub_internal_url=url, **ok)
@@ -853,7 +853,63 @@ def test_settings_refuse_plain_http_outside_the_cluster(tmp_path):
             Settings(hub_internal_url=url, **ok)
     with pytest.raises(ValueError):
         Settings(
-            hub_internal_url="http://rp-hub-internal.public-pool.svc",
+            hub_internal_url="http://pp-hub-internal.public-pool.svc",
             token_file="t",
             public_url="http://pool.test",
         )
+
+
+def test_only_approved_apps(env, monkeypatch):
+    """The pages offer what a site's admins approved, and a way to ask for
+    the rest (ADR-0037)."""
+    hub, client = env
+    small, large = (
+        {"name": "small", "cpu": "2", "memory": "4Gi"},
+        {"name": "large", "cpu": "8", "memory": "32Gi"},
+    )
+    hub.offers[0]["sizes"] = [small, large]
+    hub.offers[0]["templates"][0]["sizes"] = ["small", "large"]
+    approved = {
+        **USERS["max-cookie"],
+        "launchApps": {"site-a": {"jupyterlab": ["small"]}},
+    }
+    monkeypatch.setitem(USERS, "max-cookie", approved)
+    as_user(client, "max-cookie")
+
+    page = client.get("/app/").text
+    assert 'href="/app/apps/jupyterlab"' in page
+    assert "/app/apps/terminal" not in page
+    page = client.get("/app/sites/site-a").text
+    assert "Not approved for you" in page
+    assert "ask=site-a/terminal#ask" in page
+    page = client.get("/app/apps/jupyterlab").text
+    assert 'value="site-a/small"' in page
+    assert 'value="site-a/large"' not in page
+    assert "ask=site-a/jupyterlab/large#ask" in page
+    assert client.get("/app/apps/terminal").status_code == 404
+    # A hand-written launch gets the same answer (and the hub's own refusal
+    # behind it).
+    for template, flavor in (("terminal", "small"), ("jupyterlab", "large")):
+        r = client.post(
+            "/app/sessions",
+            data={
+                "csrf": "max-csrf",
+                "site": "site-a",
+                "template": template,
+                "flavor": flavor,
+            },
+            follow_redirects=False,
+        )
+        assert "hasn%27t+approved" in r.headers["location"] or (
+            "hasn%27t%20approved" in r.headers["location"]
+        )
+    assert not hub.orders
+
+    # Every app at one size; then nothing at all.
+    approved["launchApps"] = {"site-a": {"*": ["large"]}}
+    page = client.get("/app/apps/jupyterlab").text
+    assert 'value="site-a/large"' in page
+    assert 'value="site-a/small"' not in page
+    approved["launchApps"] = {"site-a": {}}
+    assert "Nothing approved for you yet" in client.get("/app/").text
+    assert "approved for you yet" in client.get("/app/sites/site-a").text

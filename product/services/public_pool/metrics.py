@@ -1,8 +1,8 @@
 # Copyright Public Pool contributors
 # SPDX-License-Identifier: Apache-2.0
-"""Prometheus metrics for the product services (install/docs/metrics.md).
+"""Prometheus metrics for the product services (docs/metrics.md).
 
-Served on their own port (RP_METRICS_PORT, 9090 in the chart), never on the
+Served on their own port (PP_METRICS_PORT, 9090 in the chart), never on the
 port the hub's Ingress routes to. Labels never carry people or session IDs:
 routes are the path templates (/api/v1/sessions/{order_id}).
 """

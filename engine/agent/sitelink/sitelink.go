@@ -33,13 +33,13 @@ import (
 	"github.com/coder/websocket"
 	"github.com/hashicorp/yamux"
 
-	"github.com/Gin-G/public-pool-src/engine/agent/enroll"
-	"github.com/Gin-G/public-pool-src/engine/agent/orderauth"
-	"github.com/Gin-G/public-pool-src/engine/api"
-	"github.com/Gin-G/public-pool-src/engine/keys"
-	"github.com/Gin-G/public-pool-src/engine/metrics"
-	"github.com/Gin-G/public-pool-src/engine/orderjws"
-	"github.com/Gin-G/public-pool-src/engine/proof"
+	"github.com/Gin-G/public-pool/engine/agent/enroll"
+	"github.com/Gin-G/public-pool/engine/agent/orderauth"
+	"github.com/Gin-G/public-pool/engine/api"
+	"github.com/Gin-G/public-pool/engine/keys"
+	"github.com/Gin-G/public-pool/engine/metrics"
+	"github.com/Gin-G/public-pool/engine/orderjws"
+	"github.com/Gin-G/public-pool/engine/proof"
 )
 
 // Workloads is the site's side of work orders, provided by the product.

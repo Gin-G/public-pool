@@ -1,0 +1,33 @@
+{{- /*
+The agent's view of the values: the same keys engine/config and
+product/config read with `--values` in CLI mode, plus `runtime`, which holds
+names the chart derives from the release. References only, never secrets.
+*/ -}}
+{{- if include "public-pool.isSite" . }}
+{{- $v := .Values }}
+{{- $oidc := $v.engine.site.trust.oidc }}
+{{- if and (include "public-pool.isHub" .) (empty $oidc.issuers) }}
+{{- $oidc = merge (dict "issuers" (list (include "public-pool.oidcIssuer" .))) $oidc }}
+{{- end }}
+{{- $cfg := dict
+  "role" $v.role
+  "global" (dict "clusterName" $v.global.clusterName "baseDomain" $v.global.baseDomain)
+  "namespaces" (dict "system" (include "public-pool.systemNamespace" .) "sessionPrefix" $v.namespaces.sessionPrefix)
+  "engine" (dict "site" (dict "name" (include "public-pool.siteName" .) "capacity" $v.engine.site.capacity "hubURL" $v.engine.site.hubURL "hubTrust" (dict "recoveryKeyFingerprint" $v.engine.site.hubTrust.recoveryKeyFingerprint) "trust" (dict "oidc" $oidc) "policy" $v.engine.site.policy))
+  "platform" (dict "storage" $v.platform.storage "ingress" (dict "mode" $v.platform.ingress.mode "className" $v.platform.ingress.className) "networkPolicy" $v.platform.networkPolicy)
+  "preflight" $v.preflight
+  "publicPool" (dict "identityMapping" (merge (dict "allocate" (dict "uidStart" $v.publicPool.identityMapping.allocate.uidStart "uidEnd" $v.publicPool.identityMapping.allocate.uidEnd "configMap" (include "public-pool.identityAllocations" .))) (omit $v.publicPool.identityMapping "allocate")) "sessions" (merge (dict "templates" (include "public-pool.siteTemplates" . | fromJsonArray)) (pick $v.publicPool.sessions "interfaces" "console" "allowedRegistries" "requireDigest" "imagePins" "pinnedOnly" "idleTimeout" "maxLifetime" "podSecurityLevel")))
+  "runtime" (dict "agentServiceAccount" (include "public-pool.agentServiceAccount" .) "agentPodLabels" (dict "app.kubernetes.io/component" "agent" "app.kubernetes.io/instance" .Release.Name) "sessionClusterRole" (include "public-pool.sessionClusterRole" .) "credentialSecret" (include "public-pool.credentialSecret" .) "caBundleFile" (ternary "/etc/public-pool/hub-ca/ca.crt" "" (not (empty $v.engine.site.hubCABundleRef.name))) "localSite" (ternary (dict "name" (include "public-pool.siteName" .) "secret" (include "public-pool.localSiteSecret" .)) (dict) (eq (include "public-pool.localJoin" .) "true")) "openbao" (include "public-pool.openbaoRuntime" (dict "root" . "component" "site") | fromJson))
+}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "%s-agent-config" (include "public-pool.fullname" .) | trunc 63 | trimSuffix "-" }}
+  namespace: {{ include "public-pool.systemNamespace" . }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agent
+data:
+  values.yaml: |
+    {{- toYaml $cfg | nindent 4 }}
+{{- end }}

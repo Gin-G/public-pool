@@ -30,7 +30,7 @@ import (
 
 	jose "github.com/go-jose/go-jose/v4"
 
-	"github.com/Gin-G/public-pool-src/engine/keys"
+	"github.com/Gin-G/public-pool/engine/keys"
 )
 
 // Header is the HTTP header carrying the proof (RFC 9449 §4.1).

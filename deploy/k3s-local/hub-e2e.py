@@ -31,6 +31,10 @@ the refusals. Needs hub-setup.sh to have run. Standard library only.
       console and turn it off; the operator bans one and lifts the ban
   E14 the operator launches a web terminal, code-server and a desktop on the site,
       opens each through the hub tunnel, and stops it (ADR-0016, ADR-0034)
+  E20 settings files (ADR-0039): a .bashrc saved on the Settings page is in the
+      terminal session's home, exactly as typed, and its shell loads it
+  E21 hub replicas (ADR-0038; skipped with one): every replica serves the open
+      session, and it answers again after the one holding the tunnel is killed
 
 E1-E11 run with engine.site.localJoin=false, so this hub+site cluster joins
 like any other site; E12 turns it back on (the chart default).
@@ -55,13 +59,13 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 os.environ.setdefault("KUBECONFIG", os.path.expanduser("~/.kube/k3s-local.yaml"))
-NS, REL = "public-pool", "rp"
+NS, REL = "public-pool", "pp"
 # The defaults are the local k3s; deploy/kind-local/e2e.sh runs the same test
 # on a throwaway kind cluster by setting these.
-DOMAIN = os.environ.get("RP_E2E_DOMAIN", "k3s.localhost")
-PORT = int(os.environ.get("RP_E2E_PORT", "443"))  # where 127.0.0.1 serves HTTPS
-CA = os.environ.get("RP_E2E_CA", os.path.join(HERE, ".pki", "ca.crt"))
-EXTRA_VALUES = [f for f in os.environ.get("RP_E2E_VALUES", "").split(":") if f]
+DOMAIN = os.environ.get("PP_E2E_DOMAIN", "k3s.localhost")
+PORT = int(os.environ.get("PP_E2E_PORT", "443"))  # where 127.0.0.1 serves HTTPS
+CA = os.environ.get("PP_E2E_CA", os.path.join(HERE, ".pki", "ca.crt"))
+EXTRA_VALUES = [f for f in os.environ.get("PP_E2E_VALUES", "").split(":") if f]
 HUB = f"https://pool.{DOMAIN}"
 MAIL = f"https://mail.{DOMAIN}"  # Mailpit (mail.yaml)
 AGENTS = f"https://pool-agents.{DOMAIN}"
@@ -130,7 +134,11 @@ class Browser:
         self.opener = urllib.request.build_opener(*handlers)
 
     def req(self, method, url, form=None, headers=None):
-        data = urllib.parse.urlencode(form).encode() if form is not None else None
+        data = (
+            urllib.parse.urlencode(form, doseq=True).encode()
+            if form is not None
+            else None
+        )
         r = urllib.request.Request(url, data=data, method=method, headers=headers or {})
         if form is not None:
             r.add_header("Content-Type", "application/x-www-form-urlencoded")
@@ -350,6 +358,7 @@ def sessions_e2e():
         all(t in page for t in ("Terminal", "VS Code", "Desktop")),
         "the terminal, VS Code and the desktop are offered",
     )
+    settings_save(op)
     for iface, (needle, label) in SESSION_CHECKS.items():
         token = csrf(op.req("GET", f"{HUB}/app/sites/{SITE}")[2])
         before = set(
@@ -442,8 +451,8 @@ def sessions_e2e():
             check_=False,
         )
         check(
-            where == "rp-s-operator" and email == "operator@example.org",
-            f"{label}: in the namespace named after its owner (rp-s-operator), with their email",
+            where == "pp-s-operator" and email == "operator@example.org",
+            f"{label}: in the namespace named after its owner (pp-s-operator), with their email",
             f"{where} {email}",
         )
         check(
@@ -451,6 +460,9 @@ def sessions_e2e():
             f"{label}: runs as the operator's mapped account (uid 20001)",
             ns,
         )
+        if iface == "terminal":
+            settings_check(oid)
+            replicas_e2e(op, sess, needle)
         r = op.req(
             "POST",
             f"{HUB}/app/sessions/{oid}/stop",
@@ -464,6 +476,98 @@ def sessions_e2e():
             op.req("GET", sess)[0] == 410,
             f"{label}: its address says the session ended",
         )
+
+
+# Characters a shell, a form or Kubernetes would change if handled carelessly.
+BASHRC = """# e2e: "quotes", 'single', \\ and <html> & $$ $(HOME)
+export PP_E2E_SETTING='it works'
+alias ll='ls -l'
+"""
+
+
+def settings_save(op):
+    section("E20 settings files (ADR-0039)")
+    page = op.req("GET", HUB + "/settings?file=.bashrc")[2]
+    form = {"csrf": csrf(page), "path": ".bashrc", "content": BASHRC}
+    if 'name="new"' in page:
+        form["new"] = "1"
+    r = op.req("POST", HUB + "/settings", form)
+    check("Saved .bashrc" in flash(r), "saved on the Settings page", flash(r)[:200])
+
+
+def settings_check(oid):
+    pod = f"public-pool.io/work-order={oid}"
+    ns, name = kubectl(
+        "get", "pods", "-A", "-l", pod,
+        "-o", "jsonpath={.items[0].metadata.namespace} {.items[0].metadata.name}",
+    ).split()  # fmt: skip
+
+    def sh(*cmd):
+        return kubectl("-n", ns, "exec", name, "--", *cmd, check_=False)
+
+    got = sh("sh", "-c", 'cat "$HOME/.bashrc"')
+    check(got == BASHRC, "the session has it, exactly as typed", repr(got))
+    got = sh("bash", "-lc", 'echo "$PP_E2E_SETTING"').strip()
+    check(got == "it works", "the terminal's shell loads it", repr(got))
+    stored = psql(f"SELECT payload FROM engine.work_orders WHERE id = '{oid}'")
+    check("PP_E2E_SETTING" not in stored, "the hub's record of the launch doesn't")
+
+
+def replicas_e2e(op, sess, needle):
+    hub = "app.kubernetes.io/component=hub"
+    pods = {}
+    for line in kubectl(
+        "-n", NS, "get", "pods", "-l", hub, "--field-selector=status.phase=Running",
+        "-o", 'jsonpath={range .items[*]}{.metadata.name} {.status.podIP}{"\\n"}{end}',
+    ).splitlines():  # fmt: skip
+        name, ip = line.split()
+        pods[ip] = name
+    section("E21 hub replicas (ADR-0038)")
+    if len(pods) < 2:
+        print("  skipped: one replica")
+        return
+
+    def holder():
+        return pods.get(
+            psql(
+                "SELECT split_part(r.address, ':', 1) FROM engine.site_tunnels t JOIN engine.hub_replicas r"
+                f" ON r.id = t.replica_id WHERE t.site_name = '{SITE}'"
+            ).strip()
+        )
+
+    first = holder()
+    check(first is not None, "the database says which replica holds the tunnel")
+    answers = [op.req("GET", sess) for _ in range(20)]
+    check(
+        all(a[0] == 200 and needle in a[2] for a in answers),
+        "20 requests across the replicas all reach the session",
+        str([a[0] for a in answers]),
+    )
+    dead = next(ip for ip, name in pods.items() if name == first)
+    kubectl("-n", NS, "delete", "pod", first, "--grace-period=0", "--force")
+    killed = time.time()
+    # Answers before the site has another tunnel would prove nothing: the pod
+    # may not be dead yet.
+    held = (
+        "SELECT r.address FROM engine.site_tunnels t JOIN engine.hub_replicas r"
+        f" ON r.id = t.replica_id WHERE t.site_name = '{SITE}'"
+    )
+    moved = took = None
+    while time.time() < killed + 90 and took is None:
+        if psql(held).strip().split(":")[0] not in ("", dead):
+            moved = moved or time.time() - killed
+            if all(op.req("GET", sess)[0] == 200 for _ in range(5)):
+                took = time.time() - killed
+                break
+        time.sleep(0.5)
+    check(moved is not None, "the site's tunnel moves to another replica")
+    check(took is not None, "the session answers through it", "not within 90s")
+    if took is not None:
+        print(f"  (tunnel moved after {moved:.1f}s, answering after {took:.1f}s)")
+    gone = kubectl("-n", NS, "get", "pod", first, "--ignore-not-found", "-o", "name")
+    check(gone == "", "the killed replica is really gone", gone)
+    check(op.req("GET", HUB + "/")[0] == 200, "still signed in")
+    kubectl("-n", NS, "rollout", "status", f"deploy/{REL}-public-pool-hub", "--timeout=180s")  # fmt: skip
 
 
 def templates_e2e():
@@ -632,6 +736,11 @@ def sizes_e2e():
         f"{HUB}/app/sessions/{oid}/stop",
         {"csrf": csrf(op.req("GET", f"{HUB}/app/sites/{SITE}")[2])},
     )
+    # Gone before E18 counts what is running.
+    deadline = time.time() + 120
+    while time.time() < deadline and order_state(oid)[0] != "stopped":
+        time.sleep(1)
+    check(order_state(oid)[0] == "stopped", "it stops")
     psql(f"DELETE FROM engine.site_sizes WHERE site_name = '{SITE}'")
 
 
@@ -830,6 +939,8 @@ def people_e2e():
             "csrf": csrf(page),
             "who": "researcher@example.org",
             "role": "user",
+            # The site's admin approves one app at one size (ADR-0037).
+            "approve": "terminal/small",
             "return": f"/sites/{SITE}",
         },
     )
@@ -858,6 +969,21 @@ def people_e2e():
         page[-300:],
     ):
         return
+    check(
+        re.findall(r'href="/app/apps/([\w-]+)', page) == ["terminal"],
+        "and only what was approved",
+    )
+    r = res.req(
+        "POST",
+        HUB + "/app/sessions",
+        {
+            "csrf": csrf(page),
+            "site": SITE,
+            "template": "code-server",
+            "flavor": "small",
+        },
+    )
+    check("Starting" not in flash(r), "another app is refused", flash(r)[:200])
     r = res.req(
         "POST",
         HUB + "/app/sessions",
@@ -973,11 +1099,11 @@ def people_e2e():
     r = other.req(
         "POST",
         HUB + "/my/access-requests",
-        {"csrf": csrf(body), "site": SITE, "note": "e2e"},
+        {"csrf": csrf(body), "want": f"{SITE}/terminal/small", "note": "e2e"},
     )
     check(
-        "Asked for access" in flash(r),
-        "the member asks the site for access",
+        "Asked for" in flash(r),
+        "the member asks the site for the terminal, small",
         flash(r)[:200],
     )
     page = op.req("GET", f"{HUB}/sites/{SITE}?tab=access")[2]
@@ -988,7 +1114,7 @@ def people_e2e():
             f"{HUB}/access-requests/{rid.group(1)}/approve",
             {"csrf": csrf(page), "return": f"/sites/{SITE}"},
         )
-        check("may use" in flash(r), "and approves it", flash(r)[:200])
+        check("may launch terminal" in flash(r), "and approves it", flash(r)[:200])
         page = other.req("GET", f"{HUB}/app/sites/{SITE}")[2]
         check('href="/app/apps/' in page, "the member may launch now")
 

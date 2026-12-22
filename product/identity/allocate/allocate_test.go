@@ -19,10 +19,10 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
-	"github.com/Gin-G/public-pool-src/product/identity"
+	"github.com/Gin-G/public-pool/product/identity"
 )
 
-const ns, name = "rp", "rp-identity-allocations"
+const ns, name = "pp", "pp-identity-allocations"
 
 // strictRV makes the fake clientset act like the API server for ConfigMaps:
 // an update must carry the current resourceVersion, and every write bumps it.
@@ -107,7 +107,7 @@ func TestStableAndDistinct(t *testing.T) {
 	c := newClient(0)
 	p := newProvider(t, c, 200000, 200009)
 	a := resolve(t, p, "alice")
-	if a.UID != 200000 || a.GID != 200000 || a.Username != "rp200000" || a.GroupNames[200000] != "rp200000" {
+	if a.UID != 200000 || a.GID != 200000 || a.Username != "pp200000" || a.GroupNames[200000] != "pp200000" {
 		t.Fatalf("alice: %+v", a)
 	}
 	b := resolve(t, p, "bob")
@@ -255,7 +255,7 @@ func TestNamesFromEmail(t *testing.T) {
 	}
 	// Someone who got a uid before the hub sent emails...
 	old, err := p.Resolve(ctx, identity.PoolIdentity{Sub: "early"})
-	if err != nil || old.Username != "rp200000" {
+	if err != nil || old.Username != "pp200000" {
 		t.Fatalf("no email: %+v %v", old, err)
 	}
 	// ...keeps the uid and gets a readable name once it arrives.
@@ -278,7 +278,7 @@ func TestNamesFromEmail(t *testing.T) {
 	if id := who("d", "42@example.org"); id.Username != "u42" {
 		t.Fatalf("leading digit: %+v", id)
 	}
-	if id := who("e", "not-an-email"); id.Username != "rp200005" {
+	if id := who("e", "not-an-email"); id.Username != "pp200005" {
 		t.Fatalf("no usable email: %+v", id)
 	}
 	// Stable across calls.

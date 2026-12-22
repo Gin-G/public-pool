@@ -5,7 +5,7 @@
 - **Deciders:** project lead
 - **Related:** ADR-0002 (enrollment; `suspendSite`, `revokeSite`, `leavePool`),
   ADR-0014 (site admins), ADR-0017 (roles), ADR-0023 (signed stop orders),
-  [site-enrollment.md](https://github.com/Gin-G/public-pool/blob/main/docs/site-enrollment.md),
+  [site-enrollment.md](../site-enrollment.md),
   [authz-matrix.md](../security/authz-matrix.md)
 
 ## Context

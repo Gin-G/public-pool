@@ -3,7 +3,7 @@
 
 package preflight
 
-import "github.com/Gin-G/public-pool-src/engine/config"
+import "github.com/Gin-G/public-pool/engine/config"
 
 // Extensions lets a product add CRDs and permissions to the engine's checks
 // without the engine importing it (ADR-0001). Products register their own
@@ -15,7 +15,7 @@ type Extensions struct {
 
 // RegisterEngine registers the engine checks implemented so far, in run order.
 //
-// Not implemented yet (install/docs/preflight.md): PF-GATEWAY, PF-CERT-ISSUER,
+// Not implemented yet (docs/preflight.md): PF-GATEWAY, PF-CERT-ISSUER,
 // PF-SESSION-ROUTE, PF-HUB-REACHABLE, PF-TUNNEL, PF-DNS, PF-REGISTRY-PULL,
 // PF-QUOTA. PF-SESSION-EGRESS checks addresses statically; a live
 // probe from a session-pattern pod is a later step.

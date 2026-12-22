@@ -1,0 +1,111 @@
+{{- /*
+Sessions DNS records through ExternalDNS (ADR-0029 §6), with
+platform.dns.externalDNS.sessionRecords.enabled: the hub keeps one
+DNSEndpoint per site, <hub>-sessions-<site>, naming pool-sessions-<site>.
+ExternalDNS (--source=crd) publishes them; no wildcard record ever exists.
+
+The hub may touch DNSEndpoints only in its own namespace (Role), and the
+policy below lets its ServiceAccount write only records shaped exactly like
+the ones it makes: one endpoint, the sessions host of the site in the
+object's label, the configured type, targets, TTL and provider settings.
+A stolen hub token can therefore only point some pool-sessions-<name> at the
+hub's own ingress, never any other name anywhere. Keep in sync with
+engine/hub/dnsrecords.
+*/ -}}
+{{- $rec := include "public-pool.sessionRecords" . | fromJson }}
+{{- if $rec.enabled }}
+{{- $name := include "public-pool.hubName" . }}
+{{- $sys := include "public-pool.systemNamespace" . }}
+{{- $sh := include "public-pool.sessionHost" . }}
+{{- $label := regexReplaceAll "\\..*$" $sh "" }}
+{{- $pre := regexReplaceAll "\\{site\\}.*$" $label "" }}
+{{- $suf := printf "%s.%s" (regexReplaceAll "^.*\\{site\\}" $label "") (regexReplaceAll "^[^.]*\\." $sh "") }}
+{{- $props := list }}
+{{- range $rec.providerSpecific }}{{ $props = append $props (printf "%s=%s" .name .value) }}{{ end }}
+{{- $fence := printf "%s-dns-fence" $name | trunc 63 | trimSuffix "-" }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-dns-records
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hub
+rules:
+  - apiGroups: [externaldns.k8s.io]
+    resources: [dnsendpoints]
+    verbs: [get, list, watch, create, update, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-dns-records
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hub
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-dns-records
+subjects:
+  - { kind: ServiceAccount, name: {{ $name }}, namespace: {{ $sys }} }
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $fence }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hub
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [externaldns.k8s.io]
+        apiVersions: ["*"]
+        resources: [dnsendpoints]
+        operations: [CREATE, UPDATE, DELETE]
+  matchConditions:
+    - name: hub
+      expression: request.userInfo.username == 'system:serviceaccount:{{ $sys }}:{{ $name }}'
+  variables:
+    - name: obj
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+    - name: site
+      expression: >-
+        has(variables.obj.metadata.labels) && 'public-pool.io/sessions-record' in variables.obj.metadata.labels
+        ? variables.obj.metadata.labels['public-pool.io/sessions-record'] : ''
+  validations:
+    - expression: >-
+        variables.site.matches('^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$')
+        && variables.obj.metadata.name == '{{ $rec.namePrefix }}' + variables.site
+      message: the hub may only touch its own sessions records, <hub>-sessions-<site>, labelled with their site
+    - expression: >-
+        request.operation == 'DELETE' || (
+          has(object.spec.endpoints) && size(object.spec.endpoints) == 1
+          && object.spec.endpoints.all(e,
+            e.dnsName == '{{ $pre }}' + variables.site + '{{ $suf }}'
+            && e.recordType == '{{ $rec.recordType }}'
+            && has(e.targets) && e.targets == {{ toJson $rec.targets | replace "\"" "'" }}
+            && {{ if $rec.ttl }}has(e.recordTTL) && e.recordTTL == {{ $rec.ttl }}{{ else }}!has(e.recordTTL){{ end }}
+            && {{ if $props }}has(e.providerSpecific) && e.providerSpecific.map(p, p.name + '=' + p.value) == {{ toJson $props | replace "\"" "'" }}{{ else }}(!has(e.providerSpecific) || size(e.providerSpecific) == 0){{ end }}
+            && !has(e.setIdentifier) && (!has(e.labels) || size(e.labels) == 0)))
+      message: >-
+        a sessions record names only its site's sessions host ({{ $sh }}) and points
+        exactly where platform.dns.externalDNS.sessionRecords says
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $fence }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hub
+spec:
+  policyName: {{ $fence }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels: { kubernetes.io/metadata.name: {{ $sys }} }
+{{- end }}

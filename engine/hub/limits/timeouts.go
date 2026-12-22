@@ -11,8 +11,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/Gin-G/public-pool-src/engine/durations"
-	"github.com/Gin-G/public-pool-src/engine/hub/store"
+	"github.com/Gin-G/public-pool/engine/durations"
+	"github.com/Gin-G/public-pool/engine/hub/store"
 )
 
 // Session timeouts (ADR-0033): how long a session may sit with nothing sent

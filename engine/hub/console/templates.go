@@ -14,9 +14,9 @@ import (
 	"strconv"
 	"strings"
 
-	engineconfig "github.com/Gin-G/public-pool-src/engine/config"
-	"github.com/Gin-G/public-pool-src/engine/hub/limits"
-	"github.com/Gin-G/public-pool-src/engine/hub/templates"
+	engineconfig "github.com/Gin-G/public-pool/engine/config"
+	"github.com/Gin-G/public-pool/engine/hub/limits"
+	"github.com/Gin-G/public-pool/engine/hub/templates"
 )
 
 // What sites host (ADR-0034):
@@ -64,11 +64,11 @@ func (c *Console) siteCaps(ctx context.Context, site string) (templates.Caps, er
 	return templates.ParseCaps(raw), err
 }
 
-func (c *Console) loadTemplates(ctx context.Context) (templatesData, error) {
-	var d templatesData
+// activeCaps reads what every active site's latest offer says it can run.
+func (c *Console) activeCaps(ctx context.Context) ([]string, map[string]templates.Caps, error) {
 	rows, err := c.store.Pool.Query(ctx, "SELECT name, coalesce(offer::text, '')::bytea FROM engine.sites WHERE state = 'active' ORDER BY name")
 	if err != nil {
-		return d, err
+		return nil, nil, err
 	}
 	caps := map[string]templates.Caps{}
 	var names []string
@@ -77,13 +77,19 @@ func (c *Console) loadTemplates(ctx context.Context) (templatesData, error) {
 		var raw []byte
 		if err := rows.Scan(&name, &raw); err != nil {
 			rows.Close()
-			return d, err
+			return nil, nil, err
 		}
 		caps[name] = templates.ParseCaps(raw)
 		names = append(names, name)
 	}
 	rows.Close()
-	if err := rows.Err(); err != nil {
+	return names, caps, rows.Err()
+}
+
+func (c *Console) loadTemplates(ctx context.Context) (templatesData, error) {
+	var d templatesData
+	names, caps, err := c.activeCaps(ctx)
+	if err != nil {
 		return d, err
 	}
 	for _, site := range names {

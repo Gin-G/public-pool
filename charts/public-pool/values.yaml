@@ -1,0 +1,491 @@
+# public-pool Helm chart values (docs/chart-values.md)
+#
+# Every key is documented in docs/chart-values.md. Comments use the helm-docs
+# "# --" convention so that file can be generated.
+#
+# Rules this file follows:
+#  - Safe for brownfield clusters: nothing is created outside the release's own
+#    namespaces unless a key below explicitly opts in.
+#  - No install-time detection (no Helm `lookup`): every cluster-specific detail
+#    is a value, and the agent's runtime preflight verifies it (docs/preflight.md).
+#  - Secrets are only ever referenced (existingSecret / secretRef), never inline.
+#  - Images are pinned. An empty tag means Chart.appVersion; `latest` is rejected
+#    by values.schema.json.
+
+# -- Which parts to install: `hub`, `site`, or `hub+site` (homelab PoC, CI).
+role: site
+
+# -- Override the chart name / full resource name prefix.
+nameOverride: ""
+fullnameOverride: ""
+
+crds:
+  # -- Install/upgrade the Public Pool CRDs as part of this release (annotated helm.sh/resource-policy: keep). Set false to manage them separately (public-pool-crds chart). ADR-0010.
+  install: true
+
+global:
+  # -- Name of this cluster, used in labels and as the default site name.
+  clusterName: ""
+  # -- Base DNS domain used by host templates (e.g. `pool.example.org`).
+  baseDomain: ""
+  # -- Registry prefix rewritten onto every image this chart deploys (e.g. a Harbor mirror).
+  imageRegistry: ""
+  # -- Pull secrets for every pod this chart deploys (names of existing Secrets).
+  imagePullSecrets: []
+  # -- Labels and annotations added to every object.
+  commonLabels: {}
+  commonAnnotations: {}
+
+# -- Namespaces. The chart only ever writes into these (plus per-session namespaces it creates).
+namespaces:
+  # -- Namespace for hub and agent components. Defaults to the release namespace.
+  system: ""
+  # -- Prefix for per-user/per-project session namespaces created by the agent.
+  sessionPrefix: "pp-s-"
+  # -- Labels added to session namespaces (e.g. for site policy selection).
+  sessionLabels: {}
+
+# -- Component images. `tag` empty → Chart.appVersion. `digest`, if set, wins over `tag`.
+images:
+  # -- Hub engine API (Go): enrollment, registry, placement, work orders, tunnel.
+  hub:        { repository: ghcr.io/gin-g/public-pool-hub,        tag: "", digest: "", pullPolicy: IfNotPresent }
+  # -- Hub product services (Python/FastAPI): the launch pages and the sessions API.
+  services:   { repository: ghcr.io/gin-g/public-pool-services,   tag: "", digest: "", pullPolicy: IfNotPresent }
+  # -- Portal web UI.
+  portal:     { repository: ghcr.io/gin-g/public-pool-portal,     tag: "", digest: "", pullPolicy: IfNotPresent }
+  # -- Site agent (Go). Also used for preflight test pods (`public-pool-agent preflight`).
+  agent:      { repository: ghcr.io/gin-g/public-pool-agent,      tag: "", digest: "", pullPolicy: IfNotPresent }
+  # -- The Public Pool desktop (XFCE + noVNC), for `desktop` templates that name no image (ADR-0034).
+  desktop:    { repository: ghcr.io/gin-g/public-pool-desktop,   tag: "", digest: "", pullPolicy: IfNotPresent }
+  # -- Session auth proxy sidecar (Go).
+  authProxy:  { repository: ghcr.io/gin-g/public-pool-auth-proxy, tag: "", digest: "", pullPolicy: IfNotPresent }
+  # -- OpenBao, for openbao.mode=bundled (ADR-0023). Pinned by digest (multi-arch index); bump tag and digest together.
+  openbao:    { repository: quay.io/openbao/openbao,                       tag: "2.7.3", digest: "sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9", pullPolicy: IfNotPresent }
+
+###############################################################################
+# openbao: where the hub's work-order signing key and the site's agent key
+# live (ADR-0023). Required for every role. Keys are OpenBao Transit keys,
+# created non-exportable and rotated by OpenBao; the hub and the agent only
+# ask OpenBao to sign, so no private key ever sits in a Secret or reaches a
+# person. OpenBao is never exposed through an Ingress: the hub and the agent
+# reach it at a ClusterIP Service (bundled) or at your existing installation.
+###############################################################################
+openbao:
+  # -- `bundled`: run OpenBao in this release's system namespace (ClusterIP only, a NetworkPolicy lets only the hub/agent in), set up on first start with no root token left behind. `external`: use an existing OpenBao or Vault; create the keys, policies and roles below there (docs/openbao.md).
+  mode: bundled
+  # -- external: the address, e.g. https://bao.example.edu. Plain http is accepted only for an in-cluster Service (*.svc).
+  address: ""
+  # -- external: ConfigMap with the CA that signs OpenBao's certificate (key `ca.crt`), if it isn't publicly trusted.
+  caBundleRef: { name: "", key: ca.crt }
+  # -- external: OpenBao namespace (X-Vault-Namespace), if you use them.
+  namespace: ""
+  # -- Path of the Transit secrets engine.
+  transitMount: transit
+  # -- Path of the auth method pods sign in with. Empty: `kubernetes` when bundled, `jwt` when external (JWT auth against this cluster's ServiceAccount issuer keys, so an external OpenBao never calls your kube-apiserver).
+  authMount: ""
+  # -- Audience of the projected ServiceAccount token pods present to OpenBao (the auth role must require it).
+  tokenAudience: openbao
+  # -- The hub's work-order signing key (role hub) and the auth role the hub signs in as.
+  hub: { key: public-pool-hub, role: public-pool-hub }
+  # -- The site agent's key (role site) and the auth role the agent signs in as.
+  site: { key: public-pool-site, role: public-pool-site }
+  # -- bundled: how often OpenBao rotates both keys (Transit auto_rotate_period, at least 1h). External: set it on your keys.
+  keyRotationPeriod: 168h
+  bundled:
+    # -- REQUIRED for mode=bundled: a Secret you create with key `key` holding 32 random bytes, OpenBao's static unseal key:
+    # `kubectl -n <ns> create secret generic pp-openbao-unseal --from-file=key=<(openssl rand 32)`. Anyone who can read this
+    # Secret and OpenBao's volume can decrypt its storage; for production prefer mode=external with an HSM or cloud KMS seal.
+    unsealKeySecret: ""
+    storage:
+      size: 1Gi
+      storageClass: ""          # empty → platform.storage.classes.default
+    resources: {}
+
+###############################################################################
+# engine: generic pool-of-clusters machinery (reusable, no product concepts)
+###############################################################################
+engine:
+  hub:
+    # -- Public HTTPS URL of the hub (portal + API). Required when role includes hub.
+    publicURL: ""
+    # -- Replicas of the hub and of its launch pages. With 2 or more, losing one costs a reconnect of a few seconds, not an outage (ADR-0038); the hub still depends on its database and OpenBao.
+    replicas: 1
+    database:
+      # -- `external` (recommended; bring your own Postgres) or `bundled` (needs dependencies.postgres.install). See ADR-0011.
+      mode: external
+      # -- Secret with a Postgres connection URI (key `uri`), for mode=external.
+      existingSecret: ""
+      bundled:
+        # -- Postgres image for the CloudNativePG Cluster. Pinned; bump on purpose.
+        imageName: ghcr.io/cloudnative-pg/postgresql:18.6@sha256:899d3ed526b659d77935dde0e6bf2d69dbbf17d3d8c6486ca8cfd04bd3c18533
+        instances: 1
+        storageClass: ""          # empty → platform.storage.classes.default
+        size: 10Gi
+    signing:
+      # The work-order signing key is an OpenBao Transit key (see `openbao` above; ADR-0023): non-exportable,
+      # rotated by OpenBao, every new version endorsed by the one before so sites follow it. Orders live 5 minutes.
+      # -- ConfigMap with the PUBLIC half of the offline recovery key (an Ed25519 key you make with openssl; docs/quickstart.md step 3). Required for hub roles. The private half never goes on the cluster.
+      recoveryPublicKeyRef: { name: "", key: "recovery.pub" }
+    # -- How recent a sign-in must be for operator actions (invite, approve, reject, revoke) and for confirming a cluster. When it's older, the hub asks the identity provider to re-authenticate only if its own login is older than this (usually no prompt), and forces a fresh login if the provider ignores that. 1m to 8h.
+    freshLogin: 15m
+    # -- The pool's name in the console header and in invitation emails, e.g. "Example Public Pool".
+    displayName: Public Pool
+    email:
+      # -- Email invitations over SMTP. Off: the operator copies the invitation message from its page and sends it themselves.
+      enabled: false
+      # -- Sender, e.g. "Example Public Pool <public-pool@example.org>".
+      from: ""
+      smtp:
+        host: ""
+        port: 587
+        # -- `starttls` (port 587, required, not opportunistic), `tls` (port 465), or `none` (development mail catchers only; refused with a login).
+        tls: starttls
+      # -- Secret with the SMTP login (keys `username` and `password`). Empty: no authentication.
+      existingSecret: ""
+    # -- Who may sign in to the hub console. `invited`: people with a role (pool operators, members, site admins, site users), an open invitation, or access given to their verified email (operators and site admins manage these in the console, ADR-0017); anyone else the identity provider authenticates is turned away. `open`: anyone the identity provider authenticates (needed for a public "ask to host a site" link). Suspended people are refused either way. While the hub has no operators, everyone may sign in so the first one can read their subject.
+    signIn: invited
+    enrollment:
+      # -- Default lifetime of an invitation: how long the invited person has to install the site and confirm its code. Hard max 168h. There is NO auto-approve setting: joining always takes an invitation to a signed-in person, their confirmation of the cluster's code, AND explicit operator approval, including hub+site and CI (ADR-0014).
+      invitationTTL: 72h
+    # Session timeouts (ADR-0033): the pool's default until its operators set their own in the console (Limits tab). Each site inherits it unless its admins set their own there; a site's chart may cap either (publicPool.sessions.idleTimeout / maxLifetime).
+    sessionTimeouts:
+      # -- Stop a session after this long with nothing sent to it from the browser (typing, clicks, running a cell). A computation left running in a closed tab counts as idle. "0": never.
+      idle: 2h
+      # -- Stop a session this long after it started, whatever it's doing (wall time). "0": never.
+      maxLifetime: 7d
+    tunnel:
+      # -- Accept agent tunnels and route session traffic for hubTunnel-mode sites. ADR-0003.
+      enabled: true
+      # -- Where sessions are served, each under /s/<id>/ (ADR-0018). With `{site}` in the first label, each site gets its own host (ADR-0029), so a session at one site can never read or drive the same person's sessions at another: e.g. pool-sessions-alpha.example.org. One level under baseDomain, a `*.<baseDomain>` certificate covers every site (Cloudflare's Universal SSL does). Add one DNS record per site, pointing at your ingress, when you approve it; no wildcard DNS is needed. A plain host (pool-sessions.example.org) puts every site's sessions in one origin. Never the hub's own host.
+      sessionHost: "pool-sessions-{site}.{{ .Values.global.baseDomain }}"
+      # -- With `{site}` in sessionHost: the sites whose sessions hosts the Ingress routes. Empty: a `*.<domain>` rule routes any of them, so a new site needs only its DNS record (the hub answers only for active sites' hosts). List them instead on a cluster whose base domain other apps share.
+      sessionSites: []
+    # -- Extra CAs the hub trusts for outbound TLS, e.g. a private CA in front of the identity provider (ConfigMap ref).
+    caBundleRef: { name: "", key: "ca.crt" }
+    # -- OIDC `sub` values granted pool-operator when the hub starts with no operators. May start empty: sign in, copy your subject from My sites, set it here, and helm upgrade. Ignored once any operator exists.
+    bootstrapOperators: []
+    # -- Site considered gone after this long without contact (sessions marked lost, site hidden from placement).
+    siteLostAfter: 10m
+    resources: {}
+
+  site:
+    # -- Site name in the pool. Empty → global.clusterName.
+    name: ""
+    # -- Organization running this site (shown to users; counted in pilot metrics).
+    organization: ""
+    # -- Where users without an account here can ask for one (shown on `unmapped` rejections).
+    contactURL: ""
+    # -- Hub agent-listener URL the agent connects to (outbound), e.g. https://pool-agents.example.org. Shown with your invitation under My sites in the hub console. To join, the agent prints a short code in its log; enter it at the hub's /join page (ADR-0014).
+    hubURL: ""
+    # -- Rotate the agent's private key this often (hard max 30d). Automatic. ADR-0012.
+    keyRotationPeriod: 168h
+    # What the site checks itself on every launch (ADR-0023): the order carries the person's ID token, which must come
+    # from one of these issuers, for one of these audiences (the hub's OIDC client ID). Both are shown with your
+    # invitation. Role hub+site: empty uses the hub's own issuer and client ID.
+    trust:
+      oidc:
+        # -- Identity providers whose sign-ins this site accepts, e.g. [https://idp.example.org].
+        issuers: []
+        # -- The hub's OIDC client ID(s).
+        audiences: []
+        # -- A launch needs a sign-in (auth_time) at most this old. Empty: 9h (the hub's 8h console sign-in, plus a margin; ADR-0027).
+        maxLoginAge: ""
+    hubTrust:
+      # -- Pin for the hub's offline recovery key (shown with your invitation under My sites). Empty → taken from the hub when the agent first asks to join, and stored with the site credential.
+      recoveryKeyFingerprint: ""
+      # -- Break-glass: reject every work order from the hub (e.g. hub compromise). Running sessions continue.
+      distrust: false
+    # -- role hub+site only: the hub's own cluster joins with one operator approval, no invitation or code (ADR-0015). The agent writes its key fingerprint to a Secret the hub reads. false → it joins like any other site.
+    localJoin: true
+    # -- Secret the agent stores its private key and site credential in. Empty → `<release>-public-pool-credential`. The agent creates it (it may create only this one Secret).
+    credentialSecret: ""
+    # -- Trust anchor for the hub: PEM CA bundle (ConfigMap ref) if the hub uses a private CA.
+    hubCABundleRef: { name: "", key: "" }
+    # -- Session capacity offered to the pool. Only flavors listed here can be requested.
+    capacity:
+      # -- Max concurrent sessions at this site (0 = no site-wide cap beyond quotas).
+      maxSessions: 0
+      maxSessionsPerUser: 2
+      flavors:
+        - name: small
+          cpu: "2"
+          memory: 4Gi
+          ephemeralStorage: 10Gi
+          gpu: { count: 0, resourceName: nvidia.com/gpu }
+      # -- Report the nodes' allocatable CPU, memory and GPUs to the hub, shown on the site's page against what sessions use (ADR-0022). Gives the agent read-only access to Nodes; false keeps it out.
+      reportNodes: true
+      # -- Caps on every size this site runs, including sizes its admins define in the hub console (ADR-0021). The agent refuses a size over them whatever the hub sends: the site's last word.
+      limits:
+        maxCPU: "8"
+        maxMemory: 32Gi
+        maxEphemeralStorage: 50Gi
+        # -- GPUs per session at most. 0 = no GPUs at this site.
+        maxGPUs: 0
+        # -- Extended resources a size may request for GPUs, e.g. [nvidia.com/gpu]. Empty = none.
+        gpuResources: []
+        # -- Node labels a size may select on, e.g. [nvidia.com/gpu.product] to pin a GPU model. Empty = none.
+        nodeSelectorKeys: []
+    # -- Local policy: the site's half of the two-key model. The agent checks it on every launch, whatever the hub decided (ADR-0026).
+    policy:
+      # -- If non-empty, only these pool subjects (OIDC `sub`, shown on the console's "who am I") may launch here.
+      allowUsers: []
+      # -- These pool subjects may never launch here (checked before allowUsers).
+      denyUsers: []
+      # -- (design, ADR-0024) Not read yet. Use a maintenance window in the hub console to stop new sessions.
+      drain: false
+      # -- Claims a launch's ID token must carry (e.g. [email, email_verified]). The agent reads them from the token it verified itself, never from the hub, and gives them to the identity provider. Keep it minimal (identity-mapping Q3).
+      requiredClaims: []
+      # -- Entitlements the identity provider must assert (ADR-0030): for each claim, the launch's verified ID token must carry one of these values, as a string or in a list, e.g. `{ isMemberOf: [CO:COU:pool-users] }` from CILogon/COmanage. The agent checks the provider's signature itself, so even a compromised hub can't let anyone else launch here. Every listed claim must match.
+      requiredClaimValues: {}
+    resources: {}
+
+###############################################################################
+# platform: how this chart plugs into your cluster (all explicit, no detection)
+###############################################################################
+platform:
+  storage:
+    classes:
+      # -- StorageClass for RWO volumes (hub DB if bundled, session scratch). Empty → cluster default.
+      default: ""
+      # -- StorageClass for RWX volumes, if any feature needs them. Empty → not used.
+      rwx: ""
+    sessionScratch:
+      # -- `emptyDir` (default, no storage needed) or `pvc` (per-session PVC from classes.default).
+      type: emptyDir
+      size: 10Gi
+
+  ingress:
+    # -- How browsers reach the hub and sessions: `ingress`, `gatewayAPI`, or `hubTunnel` (sessions only; site behind NAT). ADR-0003.
+    mode: ingress
+    className: ""
+    annotations: {}
+    # Both hub hosts are one level under baseDomain on purpose: a single
+    # *.<baseDomain> certificate covers them, which is all some DNS/TLS
+    # providers offer for free (e.g. Cloudflare's Universal SSL).
+    # -- Host template for the hub (role includes hub).
+    hubHost: "pool.{{ .Values.global.baseDomain }}"
+    # -- Host template for the hub's agent listener (enrollment, tokens, work orders, tunnel). Separate from hubHost so agent and user traffic get separate limits and rules. The internal listener is never exposed. ADR-0012.
+    agentHost: "pool-agents.{{ .Values.global.baseDomain }}"
+    # -- Host template for direct-mode session hosts (one host per session → wildcard DNS/TLS).
+    sessionHostTemplate: "{{ .session }}.sessions.{{ .Values.global.baseDomain }}"
+    gatewayAPI:
+      # -- parentRefs for HTTPRoutes when mode=gatewayAPI.
+      parentRefs: []
+    tls:
+      certManager:
+        # -- Use cert-manager. If false, existingSecret must hold the certificate (wildcard for sessions).
+        enabled: false
+        issuerRef: { kind: ClusterIssuer, name: "" }
+        annotations: {}
+        # -- Create a self-signed ClusterIssuer named by issuerRef (homelab/CI only; cluster-scoped, so opt-in).
+        createSelfSignedIssuer: false
+      # -- Existing TLS secret(s); used when certManager.enabled=false.
+      existingSecret: ""
+      # -- TLS Secret for the sessions hosts (engine.hub.tunnel.sessionHost; per site: a `*.<domain>` certificate). Empty → existingSecret (which must then also cover them). With cert-manager and per-site hosts, the issuer must solve DNS-01 (a wildcard certificate) unless sessionSites lists them.
+      sessionsExistingSecret: ""
+
+  loadBalancer:
+    # -- Annotations for any LoadBalancer Service the chart creates (e.g. LoxiLB, MetalLB, cloud LBs).
+    serviceAnnotations: {}
+
+  dns:
+    externalDNS:
+      # -- Annotations for ExternalDNS on the hub's Ingress (the hub and agent hosts, e.g. `external-dns.alpha.kubernetes.io/target`), and on the sessions Ingress when it lists its hosts (engine.hub.tunnel.sessionSites). A sessions Ingress with a `*.<domain>` rule is always hidden from ExternalDNS (never a wildcard record): use sessionRecords.
+      annotations: {}
+      sessionRecords:
+        # -- With `{site}` in engine.hub.tunnel.sessionHost: the hub keeps one ExternalDNS DNSEndpoint per site (active or suspended) in its namespace, so approving a site publishes `pool-sessions-<site>` and a site that leaves loses it, with no wildcard DNS and no chart change (ADR-0029 §6). Needs ExternalDNS running with `--source=crd` and watching this namespace. The hub gets rights to DNSEndpoints in its own namespace only, and an admission policy lets it write only these records, exactly as configured here.
+        enabled: false
+        # -- CNAME, A or AAAA.
+        recordType: CNAME
+        # -- What every site's record points at. Empty with CNAME: the hub's host (platform.ingress.hubHost). A CNAME has exactly one target.
+        targets: []
+        # -- Record TTL in seconds (0: the provider's default).
+        ttl: 300
+        # -- ExternalDNS provider-specific settings on every record, e.g. `[{ name: external-dns.alpha.kubernetes.io/cloudflare-proxied, value: "true" }]`.
+        providerSpecific: []
+
+  networkPolicy:
+    # -- Create NetworkPolicies for system and session namespaces. Preflight verifies they are enforced. false: the site runs no sessions (ADR-0026).
+    enabled: true
+    # Least privilege for the chart's own pods (ADR-0028 §5): each admits only
+    # what it serves, to whom; the portal reaches only the hub's internal API.
+    components:
+      # -- Your ingress controller's pods: the only ones that may reach the hub's public and agent listeners and the portal. Empty namespace: any pod in the cluster (on those ports only). Set it: the hub trusts X-Forwarded-For because only the ingress controller should reach it. k3s's Traefik: `{ namespace: kube-system, podLabels: { app.kubernetes.io/name: traefik } }`.
+      ingressController: { namespace: "", podLabels: {} }
+      # -- Your Prometheus's pods: the only ones that may scrape metrics (:9090; the bundled database's :9187). Empty namespace: any pod in the cluster (metrics only).
+      monitoring: { namespace: "", podLabels: {} }
+      # -- Limit what the hub and agent reach: DNS, their OpenBao and database, session pods (agent), and outside the cluster only TCP 443 (HTTPS), 6443 (the API server), the SMTP port (hub) and extraEgressPorts. Turn off if your CNI can't reach the API server through an ipBlock (some Cilium setups).
+      restrictEgress: true
+      # -- Extra TCP ports the hub and agent may reach outside the cluster, e.g. an external database or OpenBao on a port other than 5432/8200/443.
+      extraEgressPorts: []
+    # Sessions never reach this cluster (ADR-0023): every private, shared,
+    # loopback, link-local (incl. cloud metadata), multicast and reserved
+    # range, IPv4 and IPv6, is always denied; that can't be turned off.
+    # Preflight (PF-SESSION-EGRESS) fails if a cluster address isn't covered.
+    sessions:
+      # -- Allow the public internet (minus every denied range). false: only DNS and allowedNetworks.
+      internet: true
+      # -- Extra CIDRs to deny on top of the built-in private/reserved ranges. List your pod, Service and node ranges here if they are public addresses.
+      denyCIDRs: []
+      # -- The cluster DNS pods: the only DNS sessions may use (port 53). OpenShift: { namespace: openshift-dns, podLabels: { dns.operator.openshift.io/daemonset-dns: default } }.
+      dns:
+        namespace: kube-system
+        podLabels: { k8s-app: kube-dns }
+      # -- Networks every session at this site may reach, set by the site admin, e.g. a build server:
+      # `- { name: build-server, cidr: 10.20.0.0/24, ports: [{ port: 22 }] }`. Private ranges may be listed; ranges
+      # containing this cluster's own addresses, loopback, link-local or multicast are refused. No ports: all ports.
+      allowedNetworks: []
+      # -- Ranges this site's admins may open from the hub console (per site). Empty: the hub may open nothing. The agent re-checks every entry.
+      hubAllowedWithin: []
+
+  # -- Policy engine integration: `none`, `kyverno`, or `vap` (ValidatingAdmissionPolicy). Only adds policies to the chart's own namespaces.
+  policyEngine: none
+
+  # -- Session tenancy: `namespaces` (Namespace + ResourceQuota + LimitRange + NetworkPolicy) or `capsule`.
+  tenancy: namespaces
+  capsule:
+    # -- Capsule tenant owner/label settings when tenancy=capsule. TODO(verify) against Capsule version in use.
+    tenantLabels: {}
+
+  # -- Where chart-managed secrets come from: `kubernetes` (plain Secrets) or `externalSecrets` (ExternalSecret objects).
+  secrets:
+    provider: kubernetes
+    externalSecrets:
+      secretStoreRef: { kind: ClusterSecretStore, name: "" }
+
+  # -- Pod scheduling per component: nodeSelector, tolerations, affinity, priorityClassName, topologySpreadConstraints.
+  scheduling:
+    hub: {}
+    agent: {}
+    sessions: {}
+
+  # Prometheus metrics are always served (docs/metrics.md): the hub on its
+  # internal listener (:8082/metrics), the site agent and the product
+  # services on :9090/metrics. None of them is reachable through the Ingress.
+  monitoring:
+    serviceMonitor:
+      # -- Create ServiceMonitors for the hub, the product services and the site agent (requires the Prometheus Operator CRDs).
+      enabled: false
+      # -- Extra labels on the ServiceMonitors, e.g. `release: kube-prometheus-stack` to match your Prometheus's serviceMonitorSelector.
+      labels: {}
+      # -- Scrape interval. Empty: the Prometheus default.
+      interval: ""
+      # -- Scrape timeout. Empty: the Prometheus default.
+      scrapeTimeout: ""
+    # -- Add prometheus.io/scrape, port and path annotations to the pods, for Prometheus setups that discover pods by annotation instead of ServiceMonitors.
+    podAnnotations: false
+
+###############################################################################
+# dependencies: optional bundled subcharts. ALL OFF by default (brownfield-safe).
+# values-fresh.yaml turns them on for brand-new clusters.
+###############################################################################
+dependencies:
+  certManager: { install: false }
+  ingress:     { install: false, controller: traefik }
+  kyverno:     { install: false }
+  postgres:    { install: false, operator: cnpg }
+
+###############################################################################
+# publicPool: product features (sessions, identity mapping)
+###############################################################################
+publicPool:
+  auth:
+    # -- `oidc` (default): any OpenID Connect provider, named by `issuer`. `cilogon`: shorthand for CILogon's issuer (ADR-0036).
+    provider: oidc
+    # -- Your provider's issuer URL, e.g. https://idp.example.org. Required with provider=oidc when role includes hub.
+    issuer: ""
+    # -- Secret with `client-id` and `client-secret`.
+    existingSecret: ""
+    # -- (design: not read yet) With provider=cilogon, prefer the ACCESS identity provider.
+    accessIdP: false
+    # -- (design: not read yet) Identity provider entity IDs to allow, for a provider that fronts several.
+    allowedIdPs: []
+    # -- Portal login lifetime (absolute; hard max 12h).
+    sessionLifetime: 8h
+    # -- Portal login idle timeout.
+    idleTimeout: 1h
+    # -- Operator actions that change trust (invite, approve, revoke…) need a login at most this old.
+    operatorFreshLogin: 15m
+
+  identityMapping:
+    # -- `static` (default): a map you maintain from pool subjects to your site's real POSIX accounts. `allocate`: no map to edit; each person the hub lets launch here gets their own uid (and a group with the same gid) from `allocate.uidStart`-`uidEnd` on their first launch, kept for good in a ConfigMap in the system namespace. For sites without POSIX accounts for their users. ADR-0004, docs/identity-mapping.md §4.3.
+    provider: static
+    uidFloor: 1000
+    cacheTTL: 5m
+    allowSharedUID: false
+    static:
+      # -- ConfigMap (or Secret, with kind) holding the StaticIdentityMap. See examples/identity-map.yaml.
+      ref: { kind: ConfigMap, name: "", key: map.yaml }
+    allocate:
+      # -- First uid handed out (provider `allocate`). At or above uidFloor; pick a range no real account at your site uses (files on shared storage would show up as owned by that account).
+      uidStart: 200000
+      # -- Last uid handed out (inclusive; at most 1000000 above uidStart). When the range is used up, new people can't launch here until it's widened; uids already given out are kept.
+      uidEnd: 299999
+      # -- ConfigMap holding the allocations. Empty: `<release fullname>-identity-allocations`. Deleting it reassigns uids: files people wrote on persistent storage would then belong to someone else.
+      configMap: ""
+
+  sessions:
+    # -- Kinds of session this site's agent runs (ADR-0016, ADR-0034): `codeServer` (VS Code in the browser), `terminal` (a web shell, ttyd), `desktop` (a Linux desktop in the browser, noVNC), `jupyterlab`, and `web` (any image that serves HTTP on the port its template names). Templates of other kinds don't run here.
+    interfaces: [codeServer, terminal, desktop, jupyterlab, web]
+    # -- What this site hosts (ADR-0034): its own templates, trusted as written. Each is `{ name, kind, image, title, description }`; a `web` template also names its `port` (1024-65535) and whether the hub strips the session's path prefix (`stripPrefix`, default true). An empty `image` on a `desktop` template runs the Public Pool desktop image of this release (images.desktop). Replace or extend the list as you like; the hub shows what you list here, and its operators can only hide a template pool-wide (a ban). Sizes come from engine.site.capacity.flavors.
+    templates:
+      - name: code-server
+        kind: codeServer
+        title: VS Code
+        description: VS Code in the browser (code-server)
+        image: docker.io/codercom/code-server:4.145.2@sha256:09565f9e07f5624554e295e8bab0e2fec4a7c533eb3cff459ed6596a4d3d7c1c
+      - name: terminal
+        kind: terminal
+        title: Terminal
+        description: A bash shell in the browser
+        image: docker.io/tsl0922/ttyd:1.7.8@sha256:07b31849387b0824f3e6fbf7932ea9923a64fb10335a1451e205d42433666d07
+      - name: desktop
+        kind: desktop
+        title: Desktop
+        description: A Linux desktop (XFCE, Firefox) in the browser
+        image: ""
+    console:
+      # -- Let this site's admins add templates in the hub console as well (ADR-0034). The agent runs them only within the limits below (kinds, allowedRegistries, requireDigest, imagePins), whatever the hub sends. Off: only the templates listed above run here.
+      enabled: true
+      # -- Kinds console templates may use. Empty: any kind in interfaces.
+      kinds: []
+    # -- Registries, path prefixes (ghcr.io/my-org) or repositories (docker.io/codercom/code-server) that console templates' images may come from, matched at a path boundary; `*` allows any (ADR-0034). The templates listed above run whatever registry they name. Empty allows no console template. The admission fence enforces it too.
+    allowedRegistries: ["*"]
+    # -- Console templates must name images pinned by digest (@sha256:...), not a tag alone, which the registry could change (ADR-0026). The admission fence enforces it too.
+    requireDigest: false
+    # -- The image versions this site runs, one per repository, each pinned by digest, e.g. `[quay.io/jupyter/scipy-notebook:2026-11-30@sha256:…]` (ADR-0032). A template image from a pinned repository runs as the pin, whatever version the template names. The admission fence enforces it too.
+    imagePins: []
+    # -- Run only images from repositories in imagePins. Templates from other repositories aren't offered here.
+    pinnedOnly: false
+    # -- This site's cap on how long a session may sit idle (ADR-0033): its agent stops sessions idle longer, whatever the hub says. Empty: no cap here; the hub's setting for this site applies (the pool's default unless the site's admins set their own in the console).
+    idleTimeout: ""
+    # -- This site's cap on how long a session may run in all (wall time, ADR-0033): enforced by Kubernetes itself (the pod's activeDeadlineSeconds) and by the admission fence. Empty: no cap here; the hub's setting applies.
+    maxLifetime: ""
+    homeMount:
+      # -- Mount the user's site home directory. Off by default (many sites restrict it via policy).
+      enabled: false
+      type: nfs
+      nfs: { server: "", pathTemplate: "/home/{{ .username }}" }
+    # -- Lifetime of the one-time session token the hub issues for the auth proxy (exchanged for a per-session cookie).
+    tokenTTL: 2m
+    # -- Pod Security Standards level label for session namespaces. Only `restricted` (ADR-0026): the agent's admission fence refuses anything else.
+    podSecurityLevel: restricted
+
+  pilotMetrics:
+    # -- Record pilot metrics (install→first-session time, sessions, failures).
+    enabled: true
+
+###############################################################################
+# preflight: runtime checks (no install-time detection). docs/preflight.md
+###############################################################################
+preflight:
+  # -- Run at agent start and on this interval.
+  interval: 15m
+  # -- Per-check timeout.
+  timeout: 2m
+  # -- Checks to skip (by ID). Skipped checks count as failed for anything that depends on them.
+  skip: []
+  # -- Render a Helm hook Job that runs preflight before install/upgrade. Off by default (Argo CD friendly).
+  hookJob: false
+  # -- Image for preflight test pods (storage, NetworkPolicy). Needs sh, wget, and httpd (busybox). Air-gapped sites point this at their mirror. TODO: switch to the agent image once it is published.
+  testImage: docker.io/library/busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec   # pinned by digest (multi-arch index)

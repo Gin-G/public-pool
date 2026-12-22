@@ -1,12 +1,16 @@
 # ADR-0025: Portable workspaces on object storage, with a profile page
 
 - **Status:** Accepted (2026-11-20) as the direction. **(design)**: nothing here is built yet.
+  The git-based environment profile it refers to was dropped (ADR-0036 §4).
+  Its profile page is replaced by the Settings page (ADR-0039), which is
+  built and needs no object storage; carrying work between sites is still
+  only this design.
 - **Date:** 2026-11-20
 - **Deciders:** project lead
 - **Related:** ADR-0021 (storage mounts, next), ADR-0023 (sessions bound to
   the login; launch orders carry the owner's ID token), ADR-0024 (drain),
-  ADR-0004 (identity mapping), [user-environment-profile.md](https://github.com/Gin-G/public-pool/blob/main/docs/user-environment-profile.md),
-  [sessions.md](https://github.com/Gin-G/public-pool/blob/main/docs/sessions.md)
+  ADR-0004 (identity mapping), `user-environment-profile.md` (removed, ADR-0036),
+  [sessions.md](../sessions.md)
 
 ## Context
 
@@ -62,7 +66,7 @@ The project lead's direction (2026-11-20):
 
 - **Pros:** looks like a live file system.
 - **Cons:** FUSE needs privileges that Pod Security `restricted` forbids
-  (also noted in [datasets.md](https://github.com/Gin-G/public-pool/blob/main/docs/datasets.md)); POSIX semantics are partial.
+  (also noted in `datasets.md` (removed, ADR-0036)); POSIX semantics are partial.
 
 ### Option C: S3 synced into `$HOME` (chosen)
 
@@ -148,7 +152,7 @@ next time, and an edit on the page reaches the next session (and a running
 one at its next pull, if it has no local change to that file).
 
 The git-based environment profile in
-[user-environment-profile.md](https://github.com/Gin-G/public-pool/blob/main/docs/user-environment-profile.md) stays as an
+`user-environment-profile.md` (removed, ADR-0036) stays as an
 optional "import dotfiles from git" source and for the image and packages.
 The bucket is the primary home of settings.
 

@@ -27,12 +27,19 @@
   </ul>
   {% else %}
   <p class="empty">
-    {% if not o.access %}{% if user.operator %}A site admin removed you from this site, so operators can't launch here; only one of its admins can add you back (<a href="/sites/{{ o.site }}">{{ o.site }}'s page</a>).{% else %}You don't have access to launch here. A site admin can add you on the site's page.{% endif %}
+    {% if not o.access %}{% if user.operator %}A site admin removed you from this site, so operators can't launch here; only one of its admins can add you back (<a href="/sites/{{ o.site }}">{{ o.site }}'s page</a>).{% else %}You don't have access here. <a href="/my?tab=sites#ask">Ask for an app</a>; the site's admins decide.{% endif %}
     {% elif o.cordoned %}This site is closed for maintenance; sessions can start here again when it ends.
+    {% elif not o.templates and o.askable %}None of this site's apps are approved for you yet. Ask for one below; its admins decide.
     {% elif not o.templates %}This site offers no apps right now.{% if user.operator or o.site in user.admin_sites %} Check <a href="/sites/{{ o.site }}?tab=apps">what this site hosts</a> (its chart's templates, and any added in the console).{% endif %}
     {% elif not o.connected %}This site's agent isn't connected to the hub.
-    {% else %}This site isn't taking sessions ({{ o.health }}): every one of its safety checks must pass first.{% if o.problems %} Failing: {% for p in o.problems %}<code>{{ p.id }}</code> ({{ p.reason }}){% if not loop.last %}, {% endif %}{% endfor %}.{% endif %}{% if user.operator or o.site in user.admin_sites %} The agent's log at the site says what to fix (install/docs/preflight.md); see also <a href="/sites/{{ o.site }}">the site's page</a>.{% endif %}{% endif %}
+    {% else %}This site isn't taking sessions ({{ o.health }}): every one of its safety checks must pass first.{% if o.problems %} Failing: {% for p in o.problems %}<code>{{ p.id }}</code> ({{ p.reason }}){% if not loop.last %}, {% endif %}{% endfor %}.{% endif %}{% if user.operator or o.site in user.admin_sites %} The agent's log at the site says what to fix (docs/preflight.md); see also <a href="/sites/{{ o.site }}">the site's page</a>.{% endif %}{% endif %}
   </p>
+  {% endif %}
+  {% if o.access and o.askable %}
+  <h3>Not approved for you</h3>
+  <ul class="sitelist">
+    {% for t in o.askable %}<li>{{ t.title }} <a href="/my?tab=sites&amp;ask={{ o.site }}/{{ t.name }}#ask">Ask for it</a></li>{% endfor %}
+  </ul>
   {% endif %}
 </section>
 

@@ -1,4 +1,4 @@
-# Dex: a local OIDC identity provider standing in for CILogon on k3s
+# Dex: a local OIDC identity provider for the local k3s
 # (deploy/k3s-local/README.md). Applied by hub-setup.sh.
 #
 # Test users (password for all: public-pool-dev):
@@ -34,15 +34,15 @@ data:
     staticPasswords:
       - email: operator@example.org
         username: operator
-        userID: rp-operator-1
+        userID: pp-operator-1
         hash: "$2a$10$cSvOblWybM1zqSFUhlSwZuUj1cKh7MxpA1bB53W.f0R06WvOgbq9m"
       - email: researcher@example.org
         username: researcher
-        userID: rp-researcher-1
+        userID: pp-researcher-1
         hash: "$2a$10$cSvOblWybM1zqSFUhlSwZuUj1cKh7MxpA1bB53W.f0R06WvOgbq9m"
       - email: other@example.org
         username: other
-        userID: rp-other-1
+        userID: pp-other-1
         hash: "$2a$10$cSvOblWybM1zqSFUhlSwZuUj1cKh7MxpA1bB53W.f0R06WvOgbq9m"
 ---
 apiVersion: apps/v1

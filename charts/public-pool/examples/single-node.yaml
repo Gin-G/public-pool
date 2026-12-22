@@ -1,0 +1,84 @@
+# Single-node pool: one Kubernetes node running hub AND site (role: hub+site).
+# Follows docs/quickstart.md. Assumes no cluster-wide add-ons beyond an
+# ingress controller you already have (e.g. the Traefik that some single-node
+# distributions ship; TODO(verify) for your distribution).
+#
+# Before installing, create in namespace public-pool:
+#   - Secret hub-oidc        (client-id, client-secret from your OIDC provider)
+#   - Secret pool-wildcard-tls (a TLS certificate for *.<baseDomain>)
+#   - Secret pp-openbao-unseal (32 random bytes)
+#   - ConfigMap public-pool-recovery-key (recovery.pub: PUBLIC half of the offline
+#     recovery key)
+# and install the CloudNativePG operator for the bundled database.
+# After install, approve "this hub's own cluster" in the operator console
+# (ADR-0015).
+
+role: hub+site
+
+global:
+  clusterName: single-node
+  baseDomain: home.example.org          # replace with your LAN/public domain
+
+images:
+  hub:       { tag: "0.1.0" }
+  services:  { tag: "0.1.0" }
+  portal:    { tag: "0.1.0" }
+  agent:     { tag: "0.1.0" }
+  authProxy: { tag: "0.1.0" }
+
+engine:
+  hub:
+    publicURL: https://pool.home.example.org
+    bootstrapOperators: []              # sign in, copy your subject from My sites, set it here, helm upgrade
+    signing:
+      recoveryPublicKeyRef: { name: public-pool-recovery-key }   # public half only
+    database:
+      # Needs the CloudNativePG operator. To use a Postgres you already run:
+      # mode: external, existingSecret: <a Secret with a `uri` key>.
+      mode: bundled
+      bundled: { size: 5Gi }
+  site:
+    name: single-node
+    # The agent uses the same outbound path as any remote site.
+    hubURL: https://pool-agents.home.example.org
+    capacity:
+      maxSessions: 4
+      maxSessionsPerUser: 2
+      flavors:
+        - { name: small, cpu: "2", memory: 4Gi, ephemeralStorage: 10Gi }
+
+platform:
+  storage:
+    classes: { default: "" }            # cluster default StorageClass
+  ingress:
+    mode: ingress
+    className: traefik                  # TODO: your ingress class
+    tls:
+      certManager: { enabled: false }
+      existingSecret: pool-wildcard-tls
+      sessionsExistingSecret: pool-wildcard-tls
+  networkPolicy:
+    enabled: true                       # preflight checks your CNI enforces it
+    # Only k3s's Traefik reaches the hub and portal (ADR-0028 §5).
+    components:
+      ingressController: { namespace: kube-system, podLabels: { app.kubernetes.io/name: traefik } }
+
+publicPool:
+  auth:
+    provider: oidc
+    issuer: https://idp.example.org     # replace with your OIDC provider's issuer URL
+    existingSecret: hub-oidc
+  identityMapping:
+    # Everyone you let in gets their own uid on their first launch. Use `static`
+    # if your users have accounts at your site (docs/identity-mapping.md §4.2).
+    provider: allocate
+  sessions:
+    interfaces: [terminal, codeServer, desktop]
+    idleTimeout: 2h
+    maxLifetime: 24h
+
+# Keys live in a bundled OpenBao (ADR-0023). Create its unseal key first:
+#   kubectl -n public-pool create secret generic pp-openbao-unseal --from-file=key=<(openssl rand 32)
+openbao:
+  bundled:
+    unsealKeySecret: pp-openbao-unseal

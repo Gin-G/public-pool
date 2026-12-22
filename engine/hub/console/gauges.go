@@ -13,10 +13,10 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/resource"
 
-	"github.com/Gin-G/public-pool-src/engine/hub/enrollment"
-	"github.com/Gin-G/public-pool-src/engine/hub/limits"
-	"github.com/Gin-G/public-pool-src/engine/hub/templates"
-	"github.com/Gin-G/public-pool-src/engine/hub/workorders"
+	"github.com/Gin-G/public-pool/engine/hub/enrollment"
+	"github.com/Gin-G/public-pool/engine/hub/limits"
+	"github.com/Gin-G/public-pool/engine/hub/templates"
+	"github.com/Gin-G/public-pool/engine/hub/workorders"
 )
 
 // gauge is one ring on a site tile or site page: what pool sessions use at a

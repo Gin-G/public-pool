@@ -6,9 +6,9 @@
 #   2. a private CA and a certificate for *.k3s.localhost  (.pki/, gitignored)
 #   3. CoreDNS: *.k3s.localhost inside the cluster -> Traefik, like your browser
 #   4. CloudNativePG operator (the hub's Postgres)
-#   5. Dex (the identity provider standing in for CILogon) and its client secret,
+#   5. Dex (the OIDC identity provider) and its client secret,
 #      and Mailpit (catches the hub's invitation emails; https://mail.k3s.localhost)
-#   6. a stand-in recovery key (dev only; real pools use `public-pool recovery-key init`)
+#   6. a stand-in recovery key (dev only; the quickstart makes a real one)
 #   7. the chart, as hub+site
 #
 #   KUBECONFIG   default ~/.kube/k3s-local.yaml
@@ -19,7 +19,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${HERE}/../.." && pwd)"
 export KUBECONFIG="${KUBECONFIG:-${HOME}/.kube/k3s-local.yaml}"
 NS=public-pool
-REL=rp
+REL=pp
 PKI="${HERE}/.pki"
 CNPG_CHART_VERSION=0.29.2   # operator 1.30.2
 HOSTS=(pool.k3s.localhost pool-agents.k3s.localhost dex.k3s.localhost mail.k3s.localhost "*.k3s.localhost")   # * = session hosts
@@ -32,7 +32,7 @@ echo "target: $(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.
 
 step "1. registry and images"
 kubectl apply -f "${HERE}/registry.yaml" >/dev/null
-kubectl -n rp-dev-registry rollout status deploy/registry --timeout=120s >/dev/null
+kubectl -n pp-dev-registry rollout status deploy/registry --timeout=120s >/dev/null
 if [[ "${SKIP_BUILD:-}" != 1 ]]; then
   for c in hub agent services desktop; do
     echo "  building public-pool-${c}"
@@ -66,7 +66,7 @@ if [[ ! -f "${PKI}/tls.crt" ]]; then
   openssl x509 -req -in "${PKI}/tls.csr" -CA "${PKI}/ca.crt" -CAkey "${PKI}/ca.key" -CAcreateserial -days 397 \
     -out "${PKI}/tls.crt" -extfile <(printf 'subjectAltName=%s\nextendedKeyUsage=serverAuth\n' "${san%,}") 2>/dev/null
 fi
-for ns in "${NS}" dex rp-dev-mail; do
+for ns in "${NS}" dex pp-dev-mail; do
   kubectl create namespace "${ns}" --dry-run=client -o yaml | apply
   kubectl -n "${ns}" create secret tls k3s-local-tls --cert="${PKI}/tls.crt" --key="${PKI}/tls.key" --dry-run=client -o yaml | apply
 done
@@ -97,21 +97,21 @@ fi
 secret="$(kubectl -n "${NS}" get secret hub-oidc -o jsonpath='{.data.client-secret}' | base64 -d)"
 kubectl -n dex create secret generic dex-hub-client --from-literal=client-secret="${secret}" --dry-run=client -o yaml | apply
 # OpenBao's unseal key (ADR-0023): 32 random bytes, made once, kept here.
-if ! kubectl -n "${NS}" get secret rp-openbao-unseal >/dev/null 2>&1; then
-  kubectl -n "${NS}" create secret generic rp-openbao-unseal --from-file=key=<(openssl rand 32) >/dev/null
+if ! kubectl -n "${NS}" get secret pp-openbao-unseal >/dev/null 2>&1; then
+  kubectl -n "${NS}" create secret generic pp-openbao-unseal --from-file=key=<(openssl rand 32) >/dev/null
 fi
 kubectl apply -f "${HERE}/dex.yaml" >/dev/null
 kubectl -n dex rollout restart deploy/dex >/dev/null   # picks up a changed client secret
 kubectl -n dex rollout status deploy/dex --timeout=120s >/dev/null
 kubectl apply -f "${HERE}/mail.yaml" >/dev/null
-kubectl -n rp-dev-mail rollout status deploy/mailpit --timeout=120s >/dev/null
+kubectl -n pp-dev-mail rollout status deploy/mailpit --timeout=120s >/dev/null
 
 step "6. stand-in recovery key (dev only)"
 if [[ ! -f "${PKI}/recovery.pub" ]]; then
   openssl genpkey -algorithm ed25519 -out "${PKI}/recovery.key" 2>/dev/null
   openssl pkey -in "${PKI}/recovery.key" -pubout -out "${PKI}/recovery.pub"
 fi
-kubectl -n "${NS}" create configmap rp-recovery --from-file=recovery.pub="${PKI}/recovery.pub" --dry-run=client -o yaml | apply
+kubectl -n "${NS}" create configmap pp-recovery --from-file=recovery.pub="${PKI}/recovery.pub" --dry-run=client -o yaml | apply
 
 step "7. chart (hub+site)"
 kubectl -n "${NS}" create configmap identity-map --from-file=map.yaml="${HERE}/identity-map.yaml" \

@@ -5,14 +5,14 @@
 # the operator CLI, which is not built yet.
 #
 # Generic "pool of Kubernetes clusters" API: invitations, enrollment, sites,
-# offers, published resources, signed work orders, placement, signing keys, tunnel.
-# Contains no research-specific concepts (datasets, identity mapping, sessions);
+# offers, signed work orders, placement, signing keys, tunnel.
+# Contains no product-specific concepts (identity mapping, sessions);
 # those live in product/api/openapi.yaml and ride on the generic channels here
-# (publishResources kind=datasets, work-order payloadType=session.v1).
+# (work-order payloadType=session.v1).
 #
 # Authorization: DEFAULT DENY. Each operation lists the roles allowed to call it
 # in `x-public-pool-roles` (role + scope). Anything not listed is denied.
-# Roles: anonymous, researcher, site-agent (own site), site-admin (own site),
+# Roles: anonymous, user, site-agent (own site), site-admin (own site),
 # pool-operator, hub-internal. Matrix: docs/security/authz-matrix.md.
 #
 # Listeners (ADR-0012): every operation declares `x-public-pool-listener`:
@@ -85,7 +85,7 @@ paths:
       x-public-pool-listener: [public]
       tags: [invitations]
       x-public-pool-roles:
-        - { role: researcher, scope: own }
+        - { role: user, scope: own }
         - { role: site-admin, scope: own }
         - { role: pool-operator, scope: pool }
       parameters:
@@ -128,7 +128,7 @@ paths:
         Approval issues a per-site invitation to the requester (shown in the
         portal). Rate-limited per user.
       x-public-pool-roles:
-        - { role: researcher, scope: self }
+        - { role: user, scope: self }
         - { role: site-admin, scope: self }
         - { role: pool-operator, scope: pool }
       requestBody:
@@ -149,7 +149,7 @@ paths:
       x-public-pool-listener: [public]
       tags: [hosting]
       x-public-pool-roles:
-        - { role: researcher, scope: own }
+        - { role: user, scope: own }
         - { role: site-admin, scope: own }
         - { role: pool-operator, scope: pool }
       parameters:
@@ -306,7 +306,7 @@ paths:
         join request; the person becomes the site's contact once approved.
         Lookups are rate-limited per person. In the console this is /join.
       x-public-pool-roles:
-        - { role: researcher, scope: self }
+        - { role: user, scope: self }
         - { role: site-admin, scope: self }
         - { role: pool-operator, scope: self }
       requestBody:
@@ -409,8 +409,8 @@ paths:
       summary: Leave the pool (site-initiated) or remove a site (operator)
       description: |
         Moves the site to `leaving`: no new work orders, running sessions get
-        stop orders, published resources are withdrawn, then the credential is
-        revoked. See install/docs/site-enrollment.md.
+        stop orders, then the credential is
+        revoked. See docs/site-enrollment.md.
       x-public-pool-roles:
         - { role: site-agent, scope: own-site }
         - { role: pool-operator, scope: pool }
@@ -566,37 +566,6 @@ paths:
         '204': { description: Stored }
         default: { $ref: '#/components/responses/Problem' }
 
-  /sites/{site}/resources/{kind}:
-    parameters:
-      - $ref: '#/components/parameters/Site'
-      - name: kind
-        in: path
-        required: true
-        description: Product-registered resource kind (e.g. `datasets`). Unknown kinds are rejected.
-        schema: { type: string, pattern: '^[a-z][a-z0-9-]{1,62}$' }
-    put:
-      operationId: publishResources
-      x-public-pool-listener: [agent]
-      tags: [offers]
-      summary: Replace the full set of published resources of one kind
-      description: |
-        Generic site→hub catalog channel. The engine stores items opaquely; the
-        product validates them against the schema registered for `kind`
-        (dataset items: product/api/openapi.yaml#/components/schemas/DatasetCatalogEntry).
-        Sites must never send mount details.
-      security:
-        - enrollmentProof: []
-      x-public-pool-roles:
-        - { role: site-agent, scope: own-site }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/PublishedResourceSet' }
-      responses:
-        '204': { description: Stored }
-        default: { $ref: '#/components/responses/Problem' }
-
   /sites/{site}/workorders:pull:
     parameters:
       - $ref: '#/components/parameters/Site'
@@ -739,7 +708,7 @@ paths:
       x-public-pool-roles:
         - { role: hub-internal, scope: hub }
       responses:
-        '200': { description: "The person, their CSRF token, operator flag, the sites they are an admin of (adminSites, alias contactSites), and where they may launch (launchSites, ADR-0017). 404 also for suspended people." }
+        '200': { description: "The person, their CSRF token, operator flag, the sites they are an admin of (adminSites, alias contactSites), the sites they have access to (launchSites, ADR-0017), and what they may launch at each (launchApps: site, template, sizes, with * for every one; ADR-0037). 404 also for suspended people." }
         default: { $ref: '#/components/responses/Problem' }
   /internal/v1/offers:
     get:
@@ -774,7 +743,7 @@ paths:
       x-public-pool-listener: [internal]
       tags: [internal]
       summary: "The signed-in person's session work orders (ADR-0027 §2)"
-      description: "For the person signed in with the X-RP-Session console cookie only; no owner can be named, and there is no list of everyone's. Signed orders are never returned."
+      description: "For the person signed in with the X-PP-Session console cookie only; no owner can be named, and there is no list of everyone's. Signed orders are never returned."
       parameters:
         - { $ref: '#/components/parameters/RPSession' }
       security:
@@ -833,7 +802,7 @@ paths:
       x-public-pool-listener: [internal]
       tags: [internal]
       summary: "One of the signed-in person's work orders (ADR-0027 §2)"
-      description: "404 unless it is the X-RP-Session person's own. Its signed copy is never returned."
+      description: "404 unless it is the X-PP-Session person's own. Its signed copy is never returned."
       parameters:
         - { name: workOrderId, in: path, required: true, schema: { type: string, format: uuid } }
         - { $ref: '#/components/parameters/RPSession' }
@@ -850,7 +819,7 @@ components:
     operatorOIDC:
       type: openIdConnect
       openIdConnectUrl: https://pool.example.org/.well-known/openid-configuration
-      description: Portal/CLI login (CILogon or generic OIDC) with the pool-operator role.
+      description: Portal/CLI login (OIDC) with the pool-operator role.
     enrollmentProof:
       type: apiKey
       in: header
@@ -868,7 +837,7 @@ components:
 
   parameters:
     RPSession:
-      name: X-RP-Session
+      name: X-PP-Session
       in: header
       required: true
       description: "The browser's console cookie. The hub answers for that signed-in person only (401 otherwise)."
@@ -1035,7 +1004,7 @@ components:
             properties:
               kid: { type: string }
               by: { type: string, description: "kid of the key that endorses it" }
-              jws: { type: string, description: "Compact JWS (typ rp-hub-key+jwt) by `by` over {kid, jwk}" }
+              jws: { type: string, description: "Compact JWS (typ pp-hub-key+jwt) by `by` over {kid, jwk}" }
 
     WorkOrderView:
       type: object
@@ -1049,7 +1018,7 @@ components:
         routeId: { type: string, description: "session.v1: the session's route through the hub tunnel" }
         stops: { type: string, description: "session-stop.v1: the session.v1 order it stops" }
         state: { type: string, enum: [queued, delivered, running, stopped, failed] }
-        signed: { type: string, description: "Compact JWS (typ rp-workorder+jwt) the site verifies and acts on (ADR-0023)" }
+        signed: { type: string, description: "Compact JWS (typ pp-workorder+jwt) the site verifies and acts on (ADR-0023)" }
 
     SiteState:
       type: string
@@ -1079,7 +1048,7 @@ components:
             type: object
             required: [id, result]
             properties:
-              id: { type: string, description: "Check ID (install/docs/preflight.md)" }
+              id: { type: string, description: "Check ID (docs/preflight.md)" }
               result: { type: string, enum: [pass, warn, fail, skipped] }
               reason: { type: string, description: "Reason code; free text stays at the site" }
 
@@ -1137,22 +1106,6 @@ components:
                   kid: { type: string }
                   since: { type: string, format: date-time }
                   trustedFrom: { type: string, format: date-time }
-
-    PublishedResourceSet:
-      type: object
-      required: [kind, generation, items]
-      properties:
-        kind: { type: string }
-        schemaVersion: { type: string, description: "e.g. datasets.v1" }
-        generation: { type: integer, description: "Monotonic; stale sets are rejected" }
-        items:
-          type: array
-          items:
-            type: object
-            required: [id]
-            properties:
-              id: { type: string }
-            additionalProperties: true
 
     WorkOrder:
       type: object
@@ -1212,7 +1165,7 @@ components:
           items: { type: string }
         constraints:
           type: array
-          description: "Product filter inputs, e.g. {type: hostsResource, kind: datasets, id: era5-sample}"
+          description: "Product filter inputs, e.g. {type: runsInterface, interface: desktop}"
           items:
             type: object
             required: [type]

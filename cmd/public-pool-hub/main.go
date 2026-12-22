@@ -4,20 +4,22 @@
 // Command public-pool-hub serves the engine API (engine/api/openapi.yaml)
 // and the pool operator console.
 //
-// Implemented: invitations, join requests, approval (install/docs/site-enrollment.md).
+// Implemented: invitations, join requests, approval (docs/site-enrollment.md).
 // Listeners (ADR-0012):
 //
 //	public    :8080  operator console (later: product API, portal)
 //	agent     :8081  enrollment (later: tokens, work orders, offers, tunnel)
 //	internal  :8082  health, readiness and the internal API (the product
 //	                 services only); never exposed outside the cluster
-//	metrics   :9090  Prometheus metrics (/metrics, install/docs/metrics.md), apart
+//	peers     :8083  the other hub replicas only, over mutual TLS: streams to
+//	                 sites whose tunnel this one holds (ADR-0038)
+//	metrics   :9090  Prometheus metrics (/metrics, docs/metrics.md), apart
 //	                 from the internal API so a NetworkPolicy can let
 //	                 Prometheus scrape without reaching it (ADR-0028 §5)
 //
 // Configuration: the chart-rendered values file (--values) plus secrets read
-// from files (RP_DATABASE_URI_FILE, RP_OIDC_CLIENT_ID_FILE,
-// RP_OIDC_CLIENT_SECRET_FILE, RP_SMTP_USERNAME_FILE, RP_SMTP_PASSWORD_FILE),
+// from files (PP_DATABASE_URI_FILE, PP_OIDC_CLIENT_ID_FILE,
+// PP_OIDC_CLIENT_SECRET_FILE, PP_SMTP_USERNAME_FILE, PP_SMTP_PASSWORD_FILE),
 // else from the variables without _FILE (ADR-0028 §6).
 //
 // Product services (Python/FastAPI) run as a separate component and will call
@@ -33,6 +35,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -49,25 +52,25 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
-	"github.com/Gin-G/public-pool-src/engine/config"
-	"github.com/Gin-G/public-pool-src/engine/httpclient"
-	"github.com/Gin-G/public-pool-src/engine/hub/access"
-	"github.com/Gin-G/public-pool-src/engine/hub/console"
-	"github.com/Gin-G/public-pool-src/engine/hub/dnsrecords"
-	"github.com/Gin-G/public-pool-src/engine/hub/enrollment"
-	"github.com/Gin-G/public-pool-src/engine/hub/hubmetrics"
-	"github.com/Gin-G/public-pool-src/engine/hub/internalapi"
-	"github.com/Gin-G/public-pool-src/engine/hub/limits"
-	"github.com/Gin-G/public-pool-src/engine/hub/mail"
-	"github.com/Gin-G/public-pool-src/engine/hub/maintenance"
-	"github.com/Gin-G/public-pool-src/engine/hub/store"
-	"github.com/Gin-G/public-pool-src/engine/hub/templates"
-	"github.com/Gin-G/public-pool-src/engine/hub/tunnel"
-	"github.com/Gin-G/public-pool-src/engine/hub/workorders"
-	"github.com/Gin-G/public-pool-src/engine/keys"
-	"github.com/Gin-G/public-pool-src/engine/metrics"
-	"github.com/Gin-G/public-pool-src/engine/openbao"
-	"github.com/Gin-G/public-pool-src/engine/proof"
+	"github.com/Gin-G/public-pool/engine/config"
+	"github.com/Gin-G/public-pool/engine/httpclient"
+	"github.com/Gin-G/public-pool/engine/hub/access"
+	"github.com/Gin-G/public-pool/engine/hub/console"
+	"github.com/Gin-G/public-pool/engine/hub/dnsrecords"
+	"github.com/Gin-G/public-pool/engine/hub/enrollment"
+	"github.com/Gin-G/public-pool/engine/hub/hubmetrics"
+	"github.com/Gin-G/public-pool/engine/hub/internalapi"
+	"github.com/Gin-G/public-pool/engine/hub/limits"
+	"github.com/Gin-G/public-pool/engine/hub/mail"
+	"github.com/Gin-G/public-pool/engine/hub/maintenance"
+	"github.com/Gin-G/public-pool/engine/hub/store"
+	"github.com/Gin-G/public-pool/engine/hub/templates"
+	"github.com/Gin-G/public-pool/engine/hub/tunnel"
+	"github.com/Gin-G/public-pool/engine/hub/workorders"
+	"github.com/Gin-G/public-pool/engine/keys"
+	"github.com/Gin-G/public-pool/engine/metrics"
+	"github.com/Gin-G/public-pool/engine/openbao"
+	"github.com/Gin-G/public-pool/engine/proof"
 )
 
 // version is set at build time (-ldflags "-X main.version=...").
@@ -96,6 +99,7 @@ func serve(args []string) error {
 	publicAddr := fs.String("public-addr", ":8080", "public listener")
 	agentAddr := fs.String("agent-addr", ":8081", "agent listener")
 	internalAddr := fs.String("internal-addr", ":8082", "internal listener (health, internal API)")
+	peerAddr := fs.String("peer-addr", ":8083", "listener for the other hub replicas; used when POD_IP is set")
 	metricsAddr := fs.String("metrics-addr", ":9090", "Prometheus metrics listener")
 	trustXFF := fs.Bool("trust-forwarded-for", false, "behind an ingress controller: take the client IP from its X-Forwarded-For entry")
 	recoveryFile := fs.String("recovery-public-key", "", "PEM file with the PUBLIC half of the offline recovery key (ADR-0012)")
@@ -129,14 +133,14 @@ func serve(args []string) error {
 	for _, s := range []struct {
 		name string
 		to   *string
-	}{{"RP_DATABASE_URI", &dbURI}, {"RP_OIDC_CLIENT_ID", &clientID}, {"RP_OIDC_CLIENT_SECRET", &clientSecret},
-		{"RP_SMTP_USERNAME", &smtpUser}, {"RP_SMTP_PASSWORD", &smtpPassword}} {
+	}{{"PP_DATABASE_URI", &dbURI}, {"PP_OIDC_CLIENT_ID", &clientID}, {"PP_OIDC_CLIENT_SECRET", &clientSecret},
+		{"PP_SMTP_USERNAME", &smtpUser}, {"PP_SMTP_PASSWORD", &smtpPassword}} {
 		if *s.to, err = secret(s.name); err != nil {
 			return err
 		}
 	}
 	if dbURI == "" || clientID == "" || clientSecret == "" {
-		return errors.New("the database URI and the OIDC client ID and secret must be set (RP_DATABASE_URI_FILE, RP_OIDC_CLIENT_ID_FILE, RP_OIDC_CLIENT_SECRET_FILE)")
+		return errors.New("the database URI and the OIDC client ID and secret must be set (PP_DATABASE_URI_FILE, PP_OIDC_CLIENT_ID_FILE, PP_OIDC_CLIENT_SECRET_FILE)")
 	}
 	// Nothing leaves the cluster unencrypted (ADR-0027 §3).
 	if err := store.CheckTransport(dbURI, os.Getenv("POD_NAMESPACE"), v.Namespaces.System); err != nil {
@@ -179,7 +183,7 @@ func serve(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Metrics (install/docs/metrics.md): on their own listener.
+	// Metrics (docs/metrics.md): on their own listener.
 	reg := metrics.NewRegistry("hub", version)
 	httpMetrics := metrics.NewHTTP(reg, "hub")
 	sweepErrors := prometheus.NewCounter(prometheus.CounterOpts{
@@ -194,6 +198,7 @@ func serve(args []string) error {
 	// The internal listener starts first: liveness passes while the database
 	// is still coming up, and readiness reports it.
 	var ready atomic.Pointer[store.Store]
+	var stopping atomic.Bool
 	metricsMux := http.NewServeMux()
 	metricsMux.Handle("GET /metrics", metrics.Handler(reg))
 	metricsSrv := newServer(*metricsAddr, metricsMux)
@@ -206,6 +211,10 @@ func serve(args []string) error {
 	internalMux := http.NewServeMux()
 	internalMux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { fmt.Fprintln(w, "ok") })
 	internalMux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		if stopping.Load() {
+			http.Error(w, "stopping", http.StatusServiceUnavailable)
+			return
+		}
 		st := ready.Load()
 		if st == nil {
 			http.Error(w, "starting: waiting for the database", http.StatusServiceUnavailable)
@@ -218,7 +227,7 @@ func serve(args []string) error {
 		fmt.Fprintln(w, "ok")
 	})
 	internal := newServer(*internalAddr, httpMetrics.Wrap("internal", internalMux, nil))
-	errs := make(chan error, 3)
+	errs := make(chan error, 4)
 	go func() {
 		if err := internal.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 			errs <- err
@@ -330,6 +339,27 @@ func serve(args []string) error {
 	// session hosts on the public listener, and the internal API for the
 	// product services.
 	tunnels := &tunnel.Registry{Log: log}
+	if ip := os.Getenv("POD_IP"); ip != "" {
+		// The other replicas reach sites through this one, and it through
+		// them (ADR-0038). Also with one replica: an update runs two at once.
+		_, port, err := net.SplitHostPort(*peerAddr)
+		if err != nil {
+			return fmt.Errorf("--peer-addr: %w", err)
+		}
+		rep, err := tunnel.NewReplica(st, net.JoinHostPort(ip, port), log)
+		if err != nil {
+			return err
+		}
+		tunnels.Replica = rep
+		peers := rep.Server(*peerAddr, tunnels)
+		go func() {
+			if err := peers.ListenAndServeTLS("", ""); !errors.Is(err, http.ErrServerClosed) {
+				errs <- err
+			}
+		}()
+		defer peers.Close()
+		go rep.Run(ctx, tunnels)
+	}
 	reg.MustRegister(store.PoolCollector(st), &hubmetrics.Collector{Store: st, Orders: orders, Tunnels: tunnels, Log: log})
 	(&workorders.AgentAPI{Svc: orders, Auth: enrollAPI.SiteFromProof, Log: log}).Register(agentMux)
 	(&tunnel.AgentHandler{Reg: tunnels, Auth: enrollAPI.SiteFromProof}).Register(agentMux)
@@ -407,7 +437,16 @@ func serve(args []string) error {
 		"recoveryKeyPinned", recoveryFP != "", "signIn", v.Engine.Hub.SignIn, "email", mailer != nil)
 	select {
 	case <-ctx.Done():
+		// Not ready first, so that new connections go to other replicas; then
+		// drop the tunnels, so that their agents do too (ADR-0038).
+		stopping.Store(true)
+		time.Sleep(drainDelay)
 	case err = <-errs:
+	}
+	dctx, cancelDrain := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelDrain()
+	if derr := tunnels.Drain(dctx); derr != nil {
+		log.Warn("giving up this replica's tunnels", "err", derr)
 	}
 	sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -416,6 +455,10 @@ func serve(args []string) error {
 	}
 	return err
 }
+
+// drainDelay is how long a stopping hub keeps serving, for the cluster to
+// stop sending it new connections.
+const drainDelay = 5 * time.Second
 
 func newStreamingServer(addr string, h http.Handler) *http.Server {
 	return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second,

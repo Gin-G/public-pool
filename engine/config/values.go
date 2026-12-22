@@ -20,7 +20,7 @@ import (
 
 	"sigs.k8s.io/yaml"
 
-	"github.com/Gin-G/public-pool-src/engine/openbao"
+	"github.com/Gin-G/public-pool/engine/openbao"
 )
 
 // Values is the engine subset of the chart values.
@@ -60,7 +60,7 @@ type Runtime struct {
 	AgentServiceAccount string            `json:"agentServiceAccount"`
 	AgentPodLabels      map[string]string `json:"agentPodLabels"`
 	// InternalCallers may call the hub's internal API (hub only), e.g.
-	// system:serviceaccount:public-pool:rp-public-pool-services.
+	// system:serviceaccount:public-pool:pp-public-pool-services.
 	InternalCallers []string `json:"internalCallers"`
 	// OpenBao is where this component's signing key lives (ADR-0023 §4):
 	// the hub's work-order key, or the agent's site key. Required.
@@ -155,7 +155,7 @@ type HubSessionTimeouts struct {
 }
 
 // HubEmail: invitation emails over SMTP (off unless enabled). The SMTP login
-// comes from a Secret (env RP_SMTP_USERNAME / RP_SMTP_PASSWORD), never values.
+// comes from a Secret (env PP_SMTP_USERNAME / PP_SMTP_PASSWORD), never values.
 type HubEmail struct {
 	Enabled bool    `json:"enabled"`
 	From    string  `json:"from"`
@@ -345,7 +345,7 @@ type Preflight struct {
 func Defaults() Values {
 	return Values{
 		Role:       "site",
-		Namespaces: Namespaces{SessionPrefix: "rp-s-"},
+		Namespaces: Namespaces{SessionPrefix: "pp-s-"},
 		Engine: Engine{
 			Site: Site{Trust: SiteTrust{OIDC: TrustOIDC{Issuers: []string{}, Audiences: []string{}}}, Capacity: Capacity{MaxSessionsPerUser: 2, Flavors: []Flavor{
 				{Name: "small", CPU: "2", Memory: "4Gi", EphemeralStorage: "10Gi", GPU: GPU{ResourceName: "nvidia.com/gpu"}},

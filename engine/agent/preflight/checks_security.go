@@ -35,11 +35,11 @@ func checkPodSecurity() Check {
 				return Fail("ScratchNamespaceFailed", "%v", err)
 			}
 			pods := env.Kube.CoreV1().Pods(ns)
-			good := env.testPod("rp-preflight-podsecurity", nil, "true")
+			good := env.testPod("pp-preflight-podsecurity", nil, "true")
 			if _, err := pods.Create(ctx, good, metav1.CreateOptions{DryRun: dryRun}); err != nil {
 				return Fail("RestrictedPodRefused", "a pod shaped like a session (Pod Security restricted) was refused, so sessions can't start: %v", err)
 			}
-			bad := env.testPod("rp-preflight-privileged", nil, "true")
+			bad := env.testPod("pp-preflight-privileged", nil, "true")
 			bad.Spec.Containers[0].SecurityContext.Privileged = ptr.To(true)
 			bad.Spec.Containers[0].SecurityContext.AllowPrivilegeEscalation = ptr.To(true)
 			_, err = pods.Create(ctx, bad, metav1.CreateOptions{DryRun: dryRun})
@@ -87,14 +87,14 @@ func checkAdmissionFence() Check {
 				}},
 				{"a LoadBalancer Service", func() error {
 					_, err := env.Kube.CoreV1().Services(ns).Create(ctx, &corev1.Service{
-						ObjectMeta: metav1.ObjectMeta{Name: "rp-preflight-fence"},
+						ObjectMeta: metav1.ObjectMeta{Name: "pp-preflight-fence"},
 						Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeLoadBalancer,
 							Ports: []corev1.ServicePort{{Port: 80, TargetPort: intstr.FromInt32(8080)}}},
 					}, metav1.CreateOptions{DryRun: dryRun})
 					return err
 				}},
 				{"a pod pinned to a node", func() error {
-					p := env.testPod("rp-preflight-fence", nil, "true")
+					p := env.testPod("pp-preflight-fence", nil, "true")
 					p.Spec.NodeName = "any-node"
 					_, err := env.Kube.CoreV1().Pods(ns).Create(ctx, p, metav1.CreateOptions{DryRun: dryRun})
 					return err

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Gin-G/public-pool-src/engine/config"
+	"github.com/Gin-G/public-pool/engine/config"
 )
 
 func TestValidate(t *testing.T) {

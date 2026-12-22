@@ -12,22 +12,22 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 
-	"github.com/Gin-G/public-pool-src/engine/agent/preflight"
-	"github.com/Gin-G/public-pool-src/product/config"
-	"github.com/Gin-G/public-pool-src/product/identity/allocate"
+	"github.com/Gin-G/public-pool/engine/agent/preflight"
+	"github.com/Gin-G/public-pool/product/config"
+	"github.com/Gin-G/public-pool/product/identity/allocate"
 )
 
 func TestAllocatePermissions(t *testing.T) {
 	v := config.Defaults()
 	v.PublicPool.IdentityMapping.Provider = "allocate"
-	v.PublicPool.IdentityMapping.Allocate.ConfigMap = "rp-identity-allocations"
+	v.PublicPool.IdentityMapping.Allocate.ConfigMap = "pp-identity-allocations"
 	got := map[string]bool{}
 	for _, p := range Extensions(v).Permissions {
 		if p.Resource == "configmaps" {
 			got[p.Verb+" "+p.Name] = true
 		}
 	}
-	for _, want := range []string{"get rp-identity-allocations", "update rp-identity-allocations", "create "} {
+	for _, want := range []string{"get pp-identity-allocations", "update pp-identity-allocations", "create "} {
 		if !got[want] {
 			t.Errorf("missing %q in %v", want, got)
 		}
@@ -48,7 +48,7 @@ func TestIdentityMapCheck(t *testing.T) {
 	im := config.Defaults().PublicPool.IdentityMapping
 	im.Static.Ref.Name = "identity-map"
 	alloc := config.Defaults().PublicPool.IdentityMapping
-	alloc.Provider, alloc.Allocate.ConfigMap = "allocate", "rp-identity-allocations"
+	alloc.Provider, alloc.Allocate.ConfigMap = "allocate", "pp-identity-allocations"
 	badAlloc := alloc
 	badAlloc.Allocate.UIDStart = 10
 
@@ -64,7 +64,7 @@ func TestIdentityMapCheck(t *testing.T) {
 		{"typo", im, cm("apiVersion: public-pool.io/v1alpha1\nkind: StaticIdentityMap\nversion: x\nuser: []\n"), "ParseError"},
 		{"not configured", config.Defaults().PublicPool.IdentityMapping, nil, "NotConfigured"},
 		{"allocate, nothing yet", alloc, nil, "Loaded"},
-		{"allocate, some handed out", alloc, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "rp-identity-allocations", Namespace: "public-pool"},
+		{"allocate, some handed out", alloc, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "pp-identity-allocations", Namespace: "public-pool"},
 			Data: map[string]string{"next": "200001", allocate.Key("a"): "200000"}}, "Loaded"},
 		{"allocate, bad range", badAlloc, nil, "Invalid"},
 	}

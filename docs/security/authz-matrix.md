@@ -1,6 +1,6 @@
 # Authorization matrix
 
-> Status: **Phase 0 draft.** The operation IDs match `operationId`s in
+> Status: kept in step with the API specs. The operation IDs match `operationId`s in
 > `engine/api/openapi.yaml` and `product/api/openapi.yaml`. Any operation not
 > listed here is **denied**. A new operation is denied until it has a row here
 > and a test.
@@ -12,7 +12,7 @@
 > allowlist, or if its listener doesn't match its roles. It doesn't look at
 > the code: the hub console's form routes (`engine/hub/console`) and the
 > portal's `/app/*` pages are in no spec, and many product operations below
-> (datasets, environment profiles, `getMe`, audit and metrics) have no handler
+> (`getMe`, `listSites`, audit and metrics) have no handler
 > yet **(design)**; the portal serves only `/api/v1/sessions*`.
 
 ## Roles
@@ -20,21 +20,35 @@
 | Role | Authenticated by | Scope |
 |---|---|---|
 | `anonymous` | nothing | — |
-| `researcher` | Portal login (CILogon/OIDC) | own resources (`sub`) |
-| `site-admin` | Console login (OIDC). Holds invitations addressed to them; becomes a site's admin when the cluster they confirmed is approved (ADR-0014). Manages who may use their site; their removal of someone is a veto operators can't override (ADR-0017) | own invitations and site(s) |
+| `user` | Portal login (OIDC) | own resources (`sub`) |
+| `site-admin` | Console login (OIDC). Holds invitations addressed to them; becomes a site's admin when the cluster they confirmed is approved (ADR-0014). Decides who may use their site, and which templates at which sizes each person may launch (ADR-0037); their removal of someone is a veto operators can't override (ADR-0017) | own invitations and site(s) |
 | `pool-operator` | Portal/CLI login + a hub role binding `pool-operator` | whole pool |
 | `site-agent` | Short-lived access token bound to the agent key, sent with a DPoP proof (ADR-0012). During enrollment: requests signed (DPoP) by the enrolling keypair | own site only (`site == credential.site`) |
 | `hub-internal` | Service identity inside the hub namespace (Python services → Go engine), e.g. a projected ServiceAccount token, with the audience checked | hub |
 
 Hub roles and site roles (ADR-0017): **operator**, **member** (may sign in),
 and **suspended** (refused everywhere); at a site, **site admin** and **site
-user**. Launching a session takes a site role at that site; pool operators
-may launch at every site unless that site's admin removed them. Roles are
-read on every request. Console actions that change them
+user**. A site user may launch only the templates, at the sizes, that the
+site's admins approved for them (ADR-0037); a site admin anything there; pool
+operators anything at every site unless that site's admin removed them. Only
+a site's admins approve (`POST /sites/{name}/approvals`, and approving a
+request for a template); operators may add site users and decline requests.
+Roles and approvals are read on every request. Console actions that change them
 (People tab and its Manage access page `/people/access`, `/sites/{name}`) are operator-only or site-admin-only as described
 in the ADR, need a fresh login, and are audited. The launch pages (`/app/`,
-`/app/sites/{site}`, `/app/apps/{template}`) show a site only to people who may launch there, and
+`/app/sites/{site}`, `/app/apps/{template}`) show a site only to people with access there, with only the apps approved for them, and
 every site to pool operators; a site's gauges are totals, never who.
+
+An operator can make themselves a site's admin (the button on its Access tab, the
+same `POST /sites/{name}/access`), and approves there from then on. It is
+audited and shown in the site's list of people, and refused if one of the
+site's admins had removed them.
+
+Settings files (ADR-0039), console only: `GET` and `POST /settings` and
+`POST /settings/delete` are for anyone signed in, on their own files. The person
+is always the one signed in, never a parameter; nobody reads another's.
+Changes are audited by path and size, never content. They don't need a fresh
+login.
 
 Maintenance and leaving (ADR-0024), console only: a site's Maintenance tab
 (`POST /sites/{name}/maintenance`, `/sites/{name}/remove`,
@@ -62,7 +76,8 @@ Rules applied on top of the matrix:
    (one budget per person) are rate-limited.
 6. **Listeners** (ADR-0012): user operations are served only on the `public`
    listener, agent operations only on the `agent` listener, and hub-internal
-   operations only on the `internal` listener (ClusterIP, never exposed). A
+   operations only on the `internal` listener (ClusterIP, never exposed). The
+   `peers` listener serves only the other hub replicas (ADR-0038). A
    valid credential presented on the wrong listener is rejected.
 7. **Fresh login** for operator actions that change trust (`createInvitation`,
    `revokeInvitation`, `decideHostingRequest`, `approveSite`, `rejectSite`, `suspendSite`, `revokeSite`,
@@ -73,7 +88,7 @@ Legend: ✓ allowed, **own** = only own resources / own site, ✗ denied.
 
 ## Engine API (`/engine/v1`)
 
-| Operation | anonymous | researcher | site-admin | pool-operator | site-agent | hub-internal | Notes |
+| Operation | anonymous | user | site-admin | pool-operator | site-agent | hub-internal | Notes |
 |---|---|---|---|---|---|---|---|
 | `createInvitation` | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ | Fresh login. For one person and one site name; nothing secret is returned (ADR-0014). |
 | `listInvitations` | ✗ | own | own | ✓ | ✗ | ✗ | People see only invitations addressed to them (My sites). |
@@ -95,16 +110,15 @@ Legend: ✓ allowed, **own** = only own resources / own site, ✗ denied.
 | `rotateSiteKey` | ✗ | ✗ | ✗ | ✗ | own | ✗ | DPoP by the current key plus a second proof by the new key (ADR-0023). |
 | `leavePool` | ✗ | ✗ | ✗ | ✓ (any site) | own | ✗ | **(design)**, for `public-pool-agent leave`. Today: console Remove by an operator or the site's admin (ADR-0024). |
 | `publishOffer` | ✗ | ✗ | ✗ | ✗ | own | ✗ | |
-| `publishResources` | ✗ | ✗ | ✗ | ✗ | own | ✗ | Payload schema has no mount fields. |
 | `pullWorkOrders` | ✗ | ✗ | ✗ | ✗ | own | ✗ | Returns only this site's orders, each signed with `aud == site`; the site verifies every one (ADR-0023). |
 | `reportWorkOrderStatus` | ✗ | ✗ | ✗ | ✗ | own | ✗ | Only for orders addressed to this site and delivered to it; forward only, and an ended order never changes (ADR-0028 §4). |
 | `resolveWebSession` | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | Internal listener only; ServiceAccount token checked by TokenReview, and only the product services' account is accepted (ADR-0016). |
 | `listOffers` | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | Internal; offers, health, tunnel state, and each site's total live use (no names) for the launch page's gauges. |
-| `createWorkOrder` | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | Internal. The order is for the person signed in with the browser cookie the caller passes, never one it names; launches carry that sign-in's ID token, verified again at the site (ADR-0023). A `session.v1` order is refused unless its owner is a site admin or site user at the site and not suspended (ADR-0017), whatever the caller decided. A stop order must name the owner's own session. A `session.v1` order is also refused (409) while the site is cordoned or its latest offer isn't `Ready` (ADR-0024, ADR-0026). |
-| `listWorkOrders` | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | Internal; only the orders of the person signed in with the `X-RP-Session` cookie the caller passes. No owner parameter, no list of everyone's; signed orders are never returned (ADR-0027). |
-| `getWorkOrder` | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | Internal; 404 unless it is the `X-RP-Session` person's own (ADR-0027). |
-| `getUsage` | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | Internal; the `X-RP-Session` person's live sessions and resources with their limits, for the launch page (ADR-0022). |
-| `listFavorites` | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | Internal; the `X-RP-Session` person's starred launches, for Quick launch. |
+| `createWorkOrder` | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | Internal. The order is for the person signed in with the browser cookie the caller passes, never one it names; launches carry that sign-in's ID token, verified again at the site (ADR-0023). A `session.v1` order is refused unless its owner has access to the site and isn't suspended (ADR-0017), and is approved there for that template at that size (ADR-0037), whatever the caller decided. A stop order must name the owner's own session. A `session.v1` order is also refused (409) while the site is cordoned or its latest offer isn't `Ready` (ADR-0024, ADR-0026). |
+| `listWorkOrders` | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | Internal; only the orders of the person signed in with the `X-PP-Session` cookie the caller passes. No owner parameter, no list of everyone's; signed orders are never returned (ADR-0027). |
+| `getWorkOrder` | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | Internal; 404 unless it is the `X-PP-Session` person's own (ADR-0027). |
+| `getUsage` | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | Internal; the `X-PP-Session` person's live sessions and resources with their limits, for the launch page (ADR-0022). |
+| `listFavorites` | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | Internal; the `X-PP-Session` person's starred launches, for Quick launch. |
 | `setFavorite` | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | Internal; stars or unstars a launch for the signed-in person behind the cookie, never a named owner. Grants nothing. |
 | `evaluatePlacement` | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | Called by product services on behalf of an already-authorized user. |
 | `getHubKeys` | ✗ | ✗ | ✗ | ✗ | own | ✗ | Public keys and endorsements; DPoP by the site's key (ADR-0023). |
@@ -112,24 +126,17 @@ Legend: ✓ allowed, **own** = only own resources / own site, ✗ denied.
 
 ## Product API (`/api/v1`)
 
-| Operation | anonymous | researcher | site-admin | pool-operator | site-agent | hub-internal | Notes |
+| Operation | anonymous | user | site-admin | pool-operator | site-agent | hub-internal | Notes |
 |---|---|---|---|---|---|---|---|
 | `login` | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | Starts OIDC. |
 | `authCallback` | ✓ (with valid state) | — | — | — | ✗ | ✗ | State/nonce/PKCE checked. **(design)** IdP allowlist (`auth.allowedIdPs`/`accessIdP` aren't read). |
 | `logout` | ✗ | ✓ | ✓ | ✓ | ✗ | ✗ | |
 | `getMe` | ✗ | own | own | own | ✗ | ✗ | Shows the user's `sub` (needed for identity maps). |
-| `searchDatasets` | ✗ | ✓ (visible entries) | ✓ | ✓ | ✗ | ✗ | Filtered by access-rule visibility. TODO: whether anonymous browsing of public entries is allowed. |
-| `getDataset` | ✗ | ✓ (visible) | ✓ | ✓ | ✗ | ✗ | |
 | `listSites` | ✗ | ✓ (status summary) | ✓ | ✓ | ✗ | ✗ | Users see name, organization, status, interfaces. No internals. |
-| `listEligibleSites` | ✗ | ✓ | ✓ | ✓ | ✗ | ✗ | Computed for the caller's `sub` only. |
 | `launchSession` | ✗ | ✓ (for self) | ✓ (for self) | ✓ (for self) | ✗ | ✗ | **Nobody launches on behalf of another user.** The site enforces again (two-key model). |
 | `listMySessions` | ✗ | own | own | own | ✗ | ✗ | |
 | `getSession` | ✗ | own | ✗ | ✗ | ✗ | ✗ | Owner only today. **(design)** Site admins (own site) and operators, metadata only; they never receive session tokens. |
 | `stopSession` | ✗ | own | ✗ | ✗ | ✗ | ✗ | Owner only through the API. Site admins and operators end sessions with maintenance windows (drain) or Remove in the console (ADR-0024). **(design)** Admin/operator stops with a reason. |
-| `getEnvironmentProfile` | ✗ | own | ✗ | ✗ | ✗ | ✗ | |
-| `putEnvironmentProfile` | ✗ | own | ✗ | ✗ | ✗ | ✗ | |
-| `deleteEnvironmentProfile` | ✗ | own | ✗ | ✗ | ✗ | ✗ | |
-| `validateEnvironmentProfile` | ✗ | own | ✗ | ✗ | ✗ | ✗ | |
 | `listAuditEvents` | ✗ | own (own events) | own site | ✓ | ✗ | ✗ | |
 | `getPilotMetrics` | ✗ | ✗ | own site | ✓ | ✗ | ✗ | |
 
@@ -146,7 +153,6 @@ These checks run at the site regardless of what the hub authorized:
 | User not in `policy.denyUsers`, and in `policy.allowUsers` if set; `policy.requiredClaims` in the verified token (ADR-0026), with the values `policy.requiredClaimValues` lists (ADR-0030) | Values |
 | **(design)** Site not draining (`policy.drain` isn't read; use a console maintenance window) | Values |
 | User maps to a valid site identity | Identity provider |
-| **(design)** Each dataset allowed for that identity | Catalog access rule + mapped groups |
 | Interface kind, size within the site's limits, hub-set networks within `hubAllowedWithin` | Offer + `capacity` + `networkPolicy` |
 | Image from an allowed repository, pinned (by digest with `requireDigest`) | `publicPool.sessions.allowedRegistries`, `requireDigest` |
 

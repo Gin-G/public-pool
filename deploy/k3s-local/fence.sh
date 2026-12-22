@@ -20,7 +20,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${HERE}/../.." && pwd)"
 VERSIONS="${VERSIONS:-v1.31.4-k3s1 v1.35.8-k3s1}"
 RUNTIME="${RUNTIME:-docker}"
-C=rp-fence-k3s
+C="pp-fence-k3s-$$"   # so that several can run at once, e.g. one per version
 WORK="$(mktemp -d)"
 trap '"${RUNTIME}" rm -f "${C}" >/dev/null 2>&1 || true; rm -rf "${WORK}"' EXIT
 
@@ -29,10 +29,10 @@ TEST_IMAGE="$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]
 
 echo "== fixtures: what the agent creates"
 mkdir -p "${WORK}/fixtures"
-RP_FENCE_FIXTURES="${WORK}/fixtures" go test -count=1 -run TestFenceFixtures ./product/sessions/native/ >/dev/null
+PP_FENCE_FIXTURES="${WORK}/fixtures" go test -count=1 -run TestFenceFixtures ./product/sessions/native/ >/dev/null
 CGO_ENABLED=0 go build -o "${WORK}/agent" ./cmd/public-pool-agent
 
-helm template rp charts/public-pool -n public-pool \
+helm template pp charts/public-pool -n public-pool \
   -f charts/public-pool/examples/existing-generic.yaml -f "${HERE}/fence-values.yaml" > "${WORK}/all.yaml"
 python3 - "${WORK}/all.yaml" "${WORK}" <<'EOF'
 import sys, yaml
@@ -59,16 +59,16 @@ for v in ${VERSIONS}; do
 
   # Preflight, as the agent: both security checks pass, then the fence check
   # fails once the fence is unbound.
-  token="$("${RUNTIME}" exec "${C}" kubectl create token rp-public-pool-agent -n public-pool --duration=600s)"
+  token="$("${RUNTIME}" exec "${C}" kubectl create token pp-public-pool-agent -n public-pool --duration=600s)"
   "${RUNTIME}" exec "${C}" cat /etc/rancher/k3s/k3s.yaml | python3 -c 'import sys,yaml; k=yaml.safe_load(sys.stdin); k["users"][0]["user"]={"token":sys.argv[1]}; print(yaml.safe_dump(k))' "${token}" > "${WORK}/agent.kubeconfig"
   for f in agent agent.kubeconfig values.yaml; do "${RUNTIME}" cp "${WORK}/${f}" "${C}:/${f}"; done
   pf() { "${RUNTIME}" exec "${C}" /agent preflight --kubeconfig=/agent.kubeconfig --values=/values.yaml \
-    --namespace=public-pool --session-cluster-role=rp-public-pool-session "$@" 2>&1; }
+    --namespace=public-pool --session-cluster-role=pp-public-pool-session "$@" 2>&1; }
   out="$(pf --check PF-POD-SECURITY --check PF-ADMISSION-FENCE)"
   grep -Eq 'PF-POD-SECURITY +Gating +Pass' <<<"${out}" && grep -Eq 'PF-ADMISSION-FENCE +Gating +Pass' <<<"${out}" \
     || { echo "${out}"; echo "FAIL preflight security checks"; exit 1; }
   echo "ok   preflight: PF-POD-SECURITY and PF-ADMISSION-FENCE pass"
-  "${RUNTIME}" exec "${C}" kubectl delete validatingadmissionpolicybinding rp-public-pool-agent-fence >/dev/null
+  "${RUNTIME}" exec "${C}" kubectl delete validatingadmissionpolicybinding pp-public-pool-agent-fence >/dev/null
   sleep 3
   out="$(pf --check PF-ADMISSION-FENCE || true)"
   grep -Eq 'PF-ADMISSION-FENCE +Gating +Fail +NotEnforced' <<<"${out}" \

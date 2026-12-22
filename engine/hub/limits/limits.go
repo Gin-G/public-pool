@@ -9,8 +9,8 @@
 //
 // With nothing set, a person may run the site's maxSessionsPerUser sessions
 // (2 if the site doesn't say) and no GPUs at each site: conservative, and
-// raised by operators or site admins. Later, CILogon allocations can set
-// per-person limits through the same rows.
+// raised by operators or site admins. What someone may launch at all is
+// decided before this (approvals, ADR-0037).
 //
 // Boundary: engine package; must never import product/... (ADR-0001).
 package limits
@@ -28,7 +28,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"k8s.io/apimachinery/pkg/api/resource"
 
-	"github.com/Gin-G/public-pool-src/engine/hub/store"
+	"github.com/Gin-G/public-pool/engine/hub/store"
 )
 
 // Scopes.

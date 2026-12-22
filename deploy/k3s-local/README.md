@@ -1,6 +1,6 @@
-# Local k3s (Phase 1 development target)
+# Local k3s (development target)
 
-A single-node k3s on your own machine, used to prove each Phase 1 piece against
+A single-node k3s on your own machine, used to prove each piece against
 a real cluster: **preflight**, and the **hub** with site enrollment (one
 release as `hub+site`: this cluster joins its own hub through the normal
 invitation and approval).
@@ -54,7 +54,7 @@ The script:
 3. loads `examples/identity-map.yaml` as the identity map
 4. builds and runs `public-pool-agent preflight`
 
-Test pods run in a temporary `rp-s-preflight-*` namespace under Pod Security
+Test pods run in a temporary `pp-s-preflight-*` namespace under Pod Security
 "restricted", and the namespace is deleted afterwards. Leftovers can be found
 with:
 
@@ -80,7 +80,7 @@ images, secrets, and database operator the install needs.
 |---|---|
 | S1 | The chart installs: CRDs, least-privilege RBAC, the admission fence, agent config, and the preflight Job |
 | S2 | Preflight run **as the chart's preflight ServiceAccount** reaches `Ready`, and `PF-RBAC` reports `LeastPrivilege` |
-| S3 | The agent identity cannot escape: no namespaces outside `rp-s-*`, no binding in `kube-system`, no `cluster-admin`, no pods in `default`, no secrets. Each denial is checked against the layer that should block it (admission fence, RBAC, or RBAC escalation prevention) |
+| S3 | The agent identity cannot escape: no namespaces outside `pp-s-*`, no binding in `kube-system`, no `cluster-admin`, no pods in `default`, no secrets. Each denial is checked against the layer that should block it (admission fence, RBAC, or RBAC escalation prevention) |
 | S4 | Failure paths: a broken identity map blocks the site (exit 1), a missing storage or ingress class degrades it (exit 0), skipping a check skips its dependents, and there is no run without a named cluster |
 | S5 | The in-cluster preflight Job completes `Ready` (image from the local registry, section 5) |
 | S6 | No test namespaces are left behind |
@@ -160,7 +160,7 @@ Re-runnable, no sudo. It sets up:
 | TLS | a dev CA and a certificate for `pool.`, `pool-agents.`, `dex.` `k3s.localhost`, in `.pki/` (gitignored) | the hub and Dex need HTTPS |
 | CoreDNS | `*.k3s.localhost` → Traefik, inside the cluster | pods reach the hub and Dex by the same names as your browser |
 | CloudNativePG | operator chart 0.29.2, then a one-instance Postgres `Cluster` from our chart | the hub's database (ADR-0011) |
-| Dex | `dex.yaml`: an OIDC provider with three test users | stands in for CILogon |
+| Dex | `dex.yaml`: an OIDC provider with three test users | stands in for your OIDC provider |
 | Mailpit | `mail.yaml`: catches the hub's invitation emails; read them at <https://mail.k3s.localhost> | `engine.hub.email` without a real mail server |
 | Recovery key | an Ed25519 key in `.pki/`; only the public half goes on the cluster | the hub requires one (ADR-0012); real pools use `public-pool recovery-key init` |
 | Chart | `values.yaml`, `role: hub+site` | hub, agent, preflight Job |
@@ -184,7 +184,7 @@ approve it. No invitation, no code.
 To walk through the flow every other site uses, turn that off first:
 
 ```bash
-helm upgrade rp charts/public-pool -n public-pool -f deploy/k3s-local/values.yaml --set engine.site.localJoin=false
+helm upgrade pp charts/public-pool -n public-pool -f deploy/k3s-local/values.yaml --set engine.site.localJoin=false
 ```
 
 Then you play two people (ADR-0014). Use a second browser profile, or an incognito
@@ -199,8 +199,8 @@ window, for the second one. Every password is `public-pool-dev`.
 The agent is already running and has a key, so first give it a fresh start:
 
 ```bash
-kubectl -n public-pool delete secret rp-public-pool-credential --ignore-not-found
-kubectl -n public-pool rollout restart deploy/rp-public-pool-agent
+kubectl -n public-pool delete secret pp-public-pool-credential --ignore-not-found
+kubectl -n public-pool rollout restart deploy/pp-public-pool-agent
 ```
 
 1. **Site admin:** open <https://pool.k3s.localhost> and sign in as
@@ -217,7 +217,7 @@ kubectl -n public-pool rollout restart deploy/rp-public-pool-agent
 4. Watch the agent:
 
    ```bash
-   kubectl -n public-pool logs -f deploy/rp-public-pool-agent
+   kubectl -n public-pool logs -f deploy/pp-public-pool-agent
    ```
 
    It runs preflight, then prints
@@ -247,7 +247,7 @@ Watch it with `kubectl get pods -A -l app.kubernetes.io/component=session`.
 Also worth trying: let a code run out (10 minutes; the agent prints a new
 one), revoke an unused invitation, reject a request (the agent prints a new
 code for a new invitation), restart the agent after approval
-(`kubectl -n public-pool rollout restart deploy/rp-public-pool-agent`:
+(`kubectl -n public-pool rollout restart deploy/pp-public-pool-agent`:
 it stays joined, no new code).
 
 The same walkthrough, automated, from a fresh state each time:
@@ -276,9 +276,9 @@ python3 deploy/k3s-local/hub-e2e.py
 E1–E11 run with `engine.site.localJoin=false`; E12 turns it back on. It resets the hub's enrollment tables and the agent's Secrets first
 (`--keep` to skip). `scenarios.sh` also runs against this `hub+site` install.
 
-To start completely over: `helm -n public-pool uninstall rp`, then
+To start completely over: `helm -n public-pool uninstall pp`, then
 `kubectl -n public-pool delete cluster.postgresql.cnpg.io --all` and
-`kubectl -n public-pool delete secret rp-public-pool-credential`.
+`kubectl -n public-pool delete secret pp-public-pool-credential`.
 
 ## Removing k3s
 

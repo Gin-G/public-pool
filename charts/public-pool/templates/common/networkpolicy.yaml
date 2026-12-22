@@ -1,0 +1,244 @@
+{{- /*
+Least-privilege networks for the chart's own pods (ADR-0028 §5,
+platform.networkPolicy.components). Each component admits only what it
+serves, to whom; the portal and (with restrictEgress) the hub and agent reach
+out only to what they use. Sessions have their own policy, written by the
+agent (engine/netguard); OpenBao has its own (openbao.yaml). There is no
+namespace-wide default deny: bundled dependencies (an ingress controller, the
+Postgres operator) may share the namespace and have their own needs.
+
+  hub       :8080 public, :8081 agent  ← the ingress controller (and, on
+            :8081, this release's own agent)
+            :8082 internal API         ← the portal only
+            :8083 peers                ← the other hub replicas (mutual TLS)
+            :9090 metrics              ← monitoring
+  portal    :8000                      ← the ingress controller
+            :9090 metrics              ← monitoring
+            out: DNS and the hub's :8082, nothing else
+  agent     :9090 metrics              ← monitoring
+  preflight nothing in
+  database  :5432 (bundled)            ← the hub, its own instances, the
+            Postgres operator
+With restrictEgress, the hub and agent reach out only to DNS, their OpenBao
+and database, session pods (agent), and outside the cluster on 443 (HTTPS:
+the hub, the identity provider), 6443 (the API server), SMTP (hub) and
+extraEgressPorts.
+
+Empty ingressController/monitoring: any pod in the cluster, on those ports
+only. Set them: the hub trusts X-Forwarded-For only because its listeners
+are meant to be reached through the ingress controller.
+*/ -}}
+{{- define "public-pool.np.peer" -}}
+{{- if .namespace }}
+- namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ .namespace }} } }
+  {{- with .podLabels }}
+  podSelector: { matchLabels: {{ toJson . }} }
+  {{- else }}
+  podSelector: {}
+  {{- end }}
+{{- else }}
+- namespaceSelector: {}
+{{- end }}
+{{- end -}}
+{{- define "public-pool.np.component" -}}
+- podSelector: { matchLabels: {{ toJson (dict "app.kubernetes.io/instance" .root.Release.Name "app.kubernetes.io/component" .component) }} }
+{{- end -}}
+{{- define "public-pool.np.dns" -}}
+- to:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ .namespace | default "kube-system" }} } }
+      podSelector: { matchLabels: {{ toJson (.podLabels | default (dict "k8s-app" "kube-dns")) }} }
+  ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+{{- end -}}
+{{- define "public-pool.np.outside" -}}
+{{- if .ports }}
+- to: [{ ipBlock: { cidr: 0.0.0.0/0 } }, { ipBlock: { cidr: "::/0" } }]
+  ports:
+    {{- range .ports }}
+    - { protocol: TCP, port: {{ . }} }
+    {{- end }}
+{{- end }}
+{{- end -}}
+{{- $np := .Values.platform.networkPolicy }}
+{{- if $np.enabled }}
+{{- $c := $np.components }}
+{{- $sys := include "public-pool.systemNamespace" . }}
+{{- $fullname := include "public-pool.fullname" . }}
+{{- $dns := $np.sessions.dns | default dict }}
+{{- $outside := concat (list 443 6443) ($c.extraEgressPorts | default list) }}
+{{- if include "public-pool.isHub" . }}
+{{- $hubOut := $outside }}
+{{- if .Values.engine.hub.email.enabled }}{{ $hubOut = append $hubOut (int .Values.engine.hub.email.smtp.port) }}{{ end }}
+{{- if eq .Values.engine.hub.database.mode "external" }}{{ $hubOut = append $hubOut 5432 }}{{ end }}
+{{- if eq .Values.openbao.mode "external" }}{{ $hubOut = append $hubOut 8200 }}{{ end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-hub
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hub
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "public-pool.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: hub
+  policyTypes: [Ingress{{ if $c.restrictEgress }}, Egress{{ end }}]
+  ingress:
+    - from:
+        {{- include "public-pool.np.peer" $c.ingressController | nindent 8 }}
+      ports: [{ protocol: TCP, port: 8080 }, { protocol: TCP, port: 8081 }]
+    {{- if include "public-pool.isSite" . }}
+    # This release's own agent joins and pulls through the agent listener.
+    - from:
+        {{- include "public-pool.np.component" (dict "root" . "component" "agent") | nindent 8 }}
+      ports: [{ protocol: TCP, port: 8081 }]
+    {{- end }}
+    # The internal API: the portal only.
+    - from:
+        {{- include "public-pool.np.component" (dict "root" . "component" "services") | nindent 8 }}
+      ports: [{ protocol: TCP, port: 8082 }]
+    # Site tunnels another replica holds (ADR-0038).
+    - from:
+        {{- include "public-pool.np.component" (dict "root" . "component" "hub") | nindent 8 }}
+      ports: [{ protocol: TCP, port: 8083 }]
+    - from:
+        {{- include "public-pool.np.peer" $c.monitoring | nindent 8 }}
+      ports: [{ protocol: TCP, port: 9090 }]
+  {{- if $c.restrictEgress }}
+  egress:
+    {{- include "public-pool.np.dns" $dns | nindent 4 }}
+    - to:
+        {{- include "public-pool.np.component" (dict "root" . "component" "hub") | nindent 8 }}
+      ports: [{ protocol: TCP, port: 8083 }]
+    {{- if eq .Values.openbao.mode "bundled" }}
+    - to:
+        {{- include "public-pool.np.component" (dict "root" . "component" "openbao") | nindent 8 }}
+      ports: [{ protocol: TCP, port: 8200 }]
+    {{- end }}
+    {{- if eq .Values.engine.hub.database.mode "bundled" }}
+    - to:
+        - podSelector: { matchLabels: { cnpg.io/cluster: {{ printf "%s-db" $fullname | trunc 50 | trimSuffix "-" }} } }
+      ports: [{ protocol: TCP, port: 5432 }]
+    {{- end }}
+    {{- include "public-pool.np.outside" (dict "ports" $hubOut) | nindent 4 }}
+  {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-services
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: services
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "public-pool.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: services
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        {{- include "public-pool.np.peer" $c.ingressController | nindent 8 }}
+      ports: [{ protocol: TCP, port: 8000 }]
+    - from:
+        {{- include "public-pool.np.peer" $c.monitoring | nindent 8 }}
+      ports: [{ protocol: TCP, port: 9090 }]
+  # The portal talks to the hub's internal API and nothing else: a
+  # compromised portal can't reach the database, OpenBao or the cluster.
+  egress:
+    {{- include "public-pool.np.dns" $dns | nindent 4 }}
+    - to:
+        {{- include "public-pool.np.component" (dict "root" . "component" "hub") | nindent 8 }}
+      ports: [{ protocol: TCP, port: 8082 }]
+{{- if eq .Values.engine.hub.database.mode "bundled" }}
+{{- $db := printf "%s-db" $fullname | trunc 50 | trimSuffix "-" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-database
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: database
+spec:
+  podSelector:
+    matchLabels: { cnpg.io/cluster: {{ $db }} }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- include "public-pool.np.component" (dict "root" . "component" "hub") | nindent 8 }}
+      ports: [{ protocol: TCP, port: 5432 }]
+    # Its own instances (replication) and the CloudNativePG operator (status, management).
+    - from:
+        - podSelector: { matchLabels: { cnpg.io/cluster: {{ $db }} } }
+        - namespaceSelector: {}
+          podSelector: { matchLabels: { app.kubernetes.io/name: cloudnative-pg } }
+      ports: [{ protocol: TCP, port: 5432 }, { protocol: TCP, port: 8000 }]
+    - from:
+        {{- include "public-pool.np.peer" $c.monitoring | nindent 8 }}
+      ports: [{ protocol: TCP, port: 9187 }]
+{{- end }}
+{{- end }}
+{{- if include "public-pool.isSite" . }}
+{{- $agentOut := $outside }}
+{{- if eq .Values.openbao.mode "external" }}{{ $agentOut = append $agentOut 8200 }}{{ end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-agent
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agent
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "public-pool.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: agent
+  policyTypes: [Ingress{{ if $c.restrictEgress }}, Egress{{ end }}]
+  # Nothing listens on the agent for anyone but monitoring: the hub never
+  # reaches in (every connection starts at the agent).
+  ingress:
+    - from:
+        {{- include "public-pool.np.peer" $c.monitoring | nindent 8 }}
+      ports: [{ protocol: TCP, port: 9090 }]
+  {{- if $c.restrictEgress }}
+  egress:
+    {{- include "public-pool.np.dns" $dns | nindent 4 }}
+    {{- if eq .Values.openbao.mode "bundled" }}
+    - to:
+        {{- include "public-pool.np.component" (dict "root" . "component" "openbao") | nindent 8 }}
+      ports: [{ protocol: TCP, port: 8200 }]
+    {{- end }}
+    {{- if include "public-pool.isHub" . }}
+    - to:
+        {{- include "public-pool.np.component" (dict "root" . "component" "hub") | nindent 8 }}
+      ports: [{ protocol: TCP, port: 8081 }]
+    {{- end }}
+    # Its sessions (the tunnel carries browsers' traffic to them).
+    - to:
+        - namespaceSelector: { matchLabels: { public-pool.io/sessions: "true" } }
+    {{- include "public-pool.np.outside" (dict "ports" $agentOut) | nindent 4 }}
+  {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-preflight
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" . | nindent 4 }}
+    app.kubernetes.io/component: preflight
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "public-pool.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: preflight
+  policyTypes: [Ingress]
+{{- end }}
+{{- end }}

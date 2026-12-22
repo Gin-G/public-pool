@@ -1,0 +1,6 @@
+{{- /*
+Portal web UI (image: images.portal).
+
+(design) Renders nothing: the launch pages are served by services-deployment.yaml.
+TODO: Deployment + Service. Talks only to the public API.
+*/ -}}

@@ -1,7 +1,7 @@
 # Public Pool — terminal interface base image (Phase 0 stub).
 # Web terminal technology: TODO(ADR-0007). Identity overlay: TODO(ADR-0004).
 #
-# Rules (install/docs/identity-mapping.md F5, threat model T-7):
+# Rules (docs/identity-mapping.md F5, threat model T-7):
 #  - pinned base (tag + digest); never :latest
 #  - no users or group memberships for UIDs/GIDs >= 1000 (the session's mapped
 #    identity must not pick up image groups)

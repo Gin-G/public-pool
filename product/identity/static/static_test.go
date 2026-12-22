@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Gin-G/public-pool-src/product/identity"
+	"github.com/Gin-G/public-pool/product/identity"
 )
 
 func loadExample(t *testing.T) *Map {
@@ -32,7 +32,7 @@ func TestExampleIsValid(t *testing.T) {
 		t.Fatalf("examples/identity-map.yaml should be valid: %v", errs)
 	}
 	id, ok := m.PreflightIdentity()
-	if !ok || id.UID != 20999 || id.GroupNames[30042] != "era5-readers" {
+	if !ok || id.UID != 20999 || id.GroupNames[30042] != "data-readers" {
 		t.Fatalf("preflight identity: %+v %v", id, ok)
 	}
 }
@@ -42,7 +42,7 @@ func TestResolve(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := p.Resolve(context.Background(), identity.PoolIdentity{Sub: "http://cilogon.org/serverA/users/0000000"})
+	got, err := p.Resolve(context.Background(), identity.PoolIdentity{Sub: "248289761001"})
 	if err != nil || got.UID != 20001 || len(got.SupplementalGroups) != 2 {
 		t.Fatalf("resolve jdoe: %+v %v", got, err)
 	}

@@ -7,9 +7,9 @@ import "testing"
 
 func TestHost(t *testing.T) {
 	for host, want := range map[string]bool{
-		"rp-openbao.public-pool.svc":               true,
-		"rp-openbao.public-pool.svc.cluster.local": true,
-		"RP-OPENBAO.public-pool.SVC":               true,
+		"pp-openbao.public-pool.svc":               true,
+		"pp-openbao.public-pool.svc.cluster.local": true,
+		"PP-OPENBAO.public-pool.SVC":               true,
 		"x.svc.evil.example":                       false,
 		"x.y.svc.evil.example":                     false,
 		"evil.example/x.y.svc":                     false,
@@ -24,7 +24,7 @@ func TestHost(t *testing.T) {
 			t.Errorf("%q: %v, want %v", host, got, want)
 		}
 	}
-	if !HostIn("rp-db-rw.public-pool", "public-pool") || HostIn("rp-db-rw.other", "public-pool") || HostIn("db.example.org", "example.org") {
+	if !HostIn("pp-db-rw.public-pool", "public-pool") || HostIn("pp-db-rw.other", "public-pool") || HostIn("db.example.org", "example.org") {
 		t.Error("HostIn")
 	}
 }

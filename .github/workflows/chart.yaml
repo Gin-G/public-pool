@@ -1,0 +1,93 @@
+# Chart: lint, render every example profile, validate rendered manifests.
+# Every action is pinned by commit SHA.
+name: chart
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+env:
+  HELM_VERSION: v4.3.2
+  KUBECONFORM_VERSION: v0.8.0
+  # sha256 of kubeconform-linux-amd64.tar.gz (the release's CHECKSUMS); bump with the version.
+  KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+  K8S_VERSION: 1.35.8          # TODO(ADR-0010): test matrix across supported versions
+  CHART: charts/public-pool
+jobs:
+  chart:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with: { version: "${{ env.HELM_VERSION }}" }
+      - name: Install kubeconform
+        run: |
+          curl -fsSL -o /tmp/kc.tgz "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "${KUBECONFORM_SHA256}  /tmp/kc.tgz" | sha256sum -c -
+          tar -xzf /tmp/kc.tgz -C /usr/local/bin kubeconform
+      - name: helm dependency build
+        run: |
+          # The optional bundled dependencies (Chart.yaml); versions are pinned in Chart.lock.
+          helm repo add jetstack https://charts.jetstack.io
+          helm repo add traefik https://traefik.github.io/charts
+          helm repo add kyverno https://kyverno.github.io/kyverno/
+          helm repo add cnpg https://cloudnative-pg.github.io/charts
+          helm dependency build "$CHART"
+      - name: Default values must NOT render (role-specific values are required)
+        run: |
+          if helm template pp "$CHART" >/dev/null 2>&1; then
+            echo "values.yaml alone rendered; validate.yaml should require role-specific values"; exit 1
+          fi
+      - name: Lint and render every example
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          render() { # name, args...
+            local name="$1"; shift
+            echo "::group::$name"
+            helm lint "$CHART" "$@"
+            helm template pp "$CHART" -n public-pool "$@" > "out/$name.yaml"
+            # CRDs have no published JSON schema; engine/crds tests validate them
+            # with the API server's own code instead.
+            kubeconform -strict -summary -kubernetes-version "$K8S_VERSION" \
+              -skip CustomResourceDefinition \
+              -schema-location default \
+              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+              "out/$name.yaml"
+            echo "::endgroup::"
+          }
+          for f in "$CHART"/examples/*.yaml; do
+            render "$(basename "$f" .yaml)" -f "$f"
+          done
+          # values-fresh.yaml is an overlay for brand-new clusters.
+          render fresh-kind+fresh       -f "$CHART/examples/fresh-kind.yaml"       -f "$CHART/values-fresh.yaml"
+          render fresh-bare-metal+fresh -f "$CHART/examples/fresh-bare-metal.yaml" -f "$CHART/values-fresh.yaml"
+          # What only several hub replicas render (ADR-0038).
+          render hub-replicas -f "$CHART/examples/hub-own-config.yaml" --set engine.hub.replicas=2
+          render preflight-hook -f "$CHART/examples/single-node.yaml" --set preflight.hookJob=true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: rendered-manifests, path: out/ }
+
+  values-schema:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.12" }
+      - name: values.schema.json is valid draft-07 and accepts values.yaml for every role
+        run: |
+          pip install jsonschema==4.26.0 pyyaml==6.0.3
+          python - <<'PY'
+          import copy, json, yaml, jsonschema
+          sch = json.load(open("charts/public-pool/values.schema.json"))
+          jsonschema.Draft7Validator.check_schema(sch)
+          v = yaml.safe_load(open("charts/public-pool/values.yaml"))
+          for role in ["hub", "site", "hub+site"]:
+              x = copy.deepcopy(v); x["role"] = role
+              errs = [e.message for e in jsonschema.Draft7Validator(sch).iter_errors(x)]
+              assert not errs, (role, errs)
+          print("ok")
+          PY

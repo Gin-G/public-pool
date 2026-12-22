@@ -16,16 +16,16 @@ func TestSecret(t *testing.T) {
 	if err := os.WriteFile(f, []byte("postgres://x\n"), 0o400); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("RP_TEST_SECRET", "from-env")
-	if got, err := secret("RP_TEST_SECRET"); err != nil || got != "from-env" {
+	t.Setenv("PP_TEST_SECRET", "from-env")
+	if got, err := secret("PP_TEST_SECRET"); err != nil || got != "from-env" {
 		t.Fatalf("env: %q %v", got, err)
 	}
-	t.Setenv("RP_TEST_SECRET_FILE", f)
-	if got, err := secret("RP_TEST_SECRET"); err != nil || got != "postgres://x" {
+	t.Setenv("PP_TEST_SECRET_FILE", f)
+	if got, err := secret("PP_TEST_SECRET"); err != nil || got != "postgres://x" {
 		t.Fatalf("file: %q %v", got, err)
 	}
-	t.Setenv("RP_TEST_SECRET_FILE", f+".missing")
-	if _, err := secret("RP_TEST_SECRET"); err == nil {
+	t.Setenv("PP_TEST_SECRET_FILE", f+".missing")
+	if _, err := secret("PP_TEST_SECRET"); err == nil {
 		t.Fatal("a missing file must be an error, not a fallback")
 	}
 }

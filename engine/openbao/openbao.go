@@ -34,13 +34,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Gin-G/public-pool-src/engine/incluster"
-	"github.com/Gin-G/public-pool-src/engine/keys"
+	"github.com/Gin-G/public-pool/engine/incluster"
+	"github.com/Gin-G/public-pool/engine/keys"
 )
 
 // Config says where the key is and how to sign in.
 type Config struct {
-	// Address of OpenBao, e.g. http://rp-openbao.public-pool.svc:8200 or
+	// Address of OpenBao, e.g. http://pp-openbao.public-pool.svc:8200 or
 	// https://bao.example.edu.
 	Address string `json:"address"`
 	// TransitMount is the Transit secrets engine's path (default "transit").

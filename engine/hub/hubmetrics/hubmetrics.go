@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package hubmetrics reports the pool's state from the hub's database at
-// scrape time (install/docs/metrics.md): sites and their health, sessions by state,
+// scrape time (docs/metrics.md): sites and their health, sessions by state,
 // work waiting for sites, requests waiting for people, and how many people
 // use the hub. Results are cached briefly so several Prometheus servers (or
 // HA pairs) scraping the same hub cost one set of queries.
@@ -22,8 +22,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/Gin-G/public-pool-src/engine/hub/store"
-	"github.com/Gin-G/public-pool-src/engine/hub/workorders"
+	"github.com/Gin-G/public-pool/engine/hub/store"
+	"github.com/Gin-G/public-pool/engine/hub/workorders"
 )
 
 // Tunnels says which sites have a live tunnel (tunnel.Registry).
@@ -69,7 +69,7 @@ var (
 	tunnelsConnected = desc("tunnels_connected",
 		"Site tunnels open to this hub replica.")
 	siteUsers = desc("site_users",
-		"People who may launch sessions at the site.", "site")
+		"Site users of the site. What each may launch is up to its admins.", "site")
 
 	sessions = desc("sessions",
 		"Session work orders by site, state (queued, delivered, running, stopped, failed) and template. Stopped and failed are all-time totals.", "site", "state", "template")

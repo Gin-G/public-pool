@@ -6,21 +6,24 @@ is part of every change; see [Keeping docs current](#keeping-docs-current).**
 
 ## What this is
 
-Public Pool lets researchers log in once at a central hub (CILogon/ACCESS)
-and launch an interactive session (terminal, code-server, JupyterLab, later a
-desktop) on whichever member Kubernetes cluster ("site") hosts the dataset
-they need, with the data mounted as their mapped POSIX UID at that site. Sites
-are independent institutions' existing clusters; their agents connect
-**outbound only** to the hub.
+Public Pool connects Kubernetes clusters in different places, run by different
+people, into one pool, and runs remote workloads on them. People sign in at a
+central hub with OIDC (any provider); the hub's roles and each cluster's own
+policy decide who can use what. A member cluster is a "site", and its agent
+connects **outbound only** to the hub. Today's workloads are interactive
+sessions in the browser: VS Code, a terminal, a desktop, JupyterLab, or any
+web app a site hosts.
 
-**Two repositories.** This one is the source. The Helm chart, example values
-and user guides live in [Gin-G/public-pool](https://github.com/Gin-G/public-pool),
-pinned here as the submodule `install/`; `charts/` and `examples/` are
-symlinks into it, so every `charts/public-pool/...` path below resolves.
-Clone with `--recurse-submodules`. A change that spans both (values the code
-reads, the admission fence, RBAC, CRD copies, user-visible behavior in the
-guides) is committed in public-pool first, then here together with the
-submodule bump (`git -C install pull && git add install`).
+It is the public version of Research Pool (ADR-0036). Say "user", not
+"researcher", and "OIDC provider", not "CILogon". Old ADRs keep their words.
+Datasets, environment profiles, allocations, LDAP or account-API mapping, and
+Coder or Open OnDemand backends were dropped, and batch jobs are out of scope: don't build on them or bring them back without asking. What a
+person may launch is decided per template and size by the site's admins
+(ADR-0037).
+
+**One public repository** (ADR-0040): code, chart, guides and design docs are
+all here, in [Gin-G/public-pool](https://github.com/Gin-G/public-pool). A
+change to several of them is one commit. Anything committed is public.
 
 Start with: [`README.md`](README.md), [`docs/architecture.md`](docs/architecture.md),
 [`docs/security/threat-model.md`](docs/security/threat-model.md),
@@ -30,19 +33,23 @@ Start with: [`README.md`](README.md), [`docs/architecture.md`](docs/architecture
 
 | Path | What |
 |---|---|
-| `engine/` | Generic "pool of Kubernetes clusters" machinery (Go): enrollment, DPoP proofs (`proof`), signing keys in OpenBao (`keys`, `openbao`), signed work orders (`orderjws`, agent-side checks in `agent/orderauth`), session egress rules (`netguard`), work orders, tunnel, hub console, access/roles, limits, maintenance windows and site removal (`hub/maintenance`), agent runtime, preflight, CRDs, engine OpenAPI |
+| `engine/` | Generic "pool of Kubernetes clusters" machinery (Go): enrollment, DPoP proofs (`proof`), signing keys in OpenBao (`keys`, `openbao`), signed work orders (`orderjws`, agent-side checks in `agent/orderauth`), session egress rules (`netguard`), work orders, tunnel, hub console, access/roles, limits, maintenance windows and site removal (`hub/maintenance`), people's settings files (`homefiles`, `hub/homestore`), agent runtime, preflight, CRDs, engine OpenAPI |
 | `product/` | Product features: Python/FastAPI services (`services/`), session backend (`sessions/native`, Go; kinds `codeServer`, `terminal`, `desktop`, `jupyterlab`, `web`), the desktop image (`images/desktop`), identity mapping (`identity/`), product CRDs and OpenAPI |
 | `cmd/` | Binaries wiring engine + product: `public-pool-hub`, `public-pool-agent`, `public-pool` CLI |
-| `install/` | Submodule: the install repository (chart, examples, guides) |
-| `charts/public-pool/` | The one Helm chart, `role: hub \| site \| hub+site` (symlink into `install/`) |
-| `examples/` | Dataset catalog, identity map, user env profile (symlink into `install/`) |
-| `deploy/` | `k3s-local/`, `kind/`, `kind-local/`, `codespaces/` (dev, test and CI harnesses; the installer is `install/deploy/quick-join/`) |
-| `docs/` | Design docs, ADRs, security docs, releasing (user guides are in `install/docs/`) |
+| `charts/public-pool/` | The one Helm chart, `role: hub \| site \| hub+site` |
+| `examples/` | An example identity map |
+| `deploy/` | `k3s-local/`, `kind/`, `kind-local/`, `codespaces/` (dev, test and CI harnesses), `quick-join/` (the installer, a stub) |
+| `docs/` | User, site admin and operator guides, design docs, ADRs, security docs, releasing |
 | `.github/` | CI workflows and helper scripts |
+| `.claude/` | Claude Code skills, review agents and hooks for this repo ([below](#working-with-claude-code)) |
 
 ## Invariants (do not break these without a new, accepted ADR)
 
 - **`engine/` never imports `product/`** (ADR-0001). CI greps for it.
+- **Inside a database transaction, query through it, never the pool**
+  (`store.InTx`). A second connection taken while holding one can use the pool
+  up and hang the hub. The one exception, the launch limits check, goes
+  through `store.Launching`.
 - **Member clusters never expose an endpoint to the hub.** Every hub↔site
   interaction starts with the agent's outbound connection.
 - **Work orders carry intent, never pod specs.** Pod specs are rendered at the
@@ -59,6 +66,10 @@ Start with: [`README.md`](README.md), [`docs/architecture.md`](docs/architecture
   the site's `console`, `allowedRegistries` and `requireDigest`. The hub keeps
   no catalog: operators may only ban. Never add a way for the hub to define
   or change what a site runs.
+- **A site's admins approve what each person launches** (ADR-0037), per
+  template and size, and nobody else can. No approval, no launch: check it in
+  the hub's internal API, never only in a page. Anything that takes access
+  away stops the sessions it covered.
 - **A site's image pins win** (ADR-0032): a template image from a pinned
   repository runs as the site's pin, and the fence enforces it.
 - **The admission fence encodes what the agent creates** (ADR-0028 §2). Any
@@ -106,24 +117,35 @@ Start with: [`README.md`](README.md), [`docs/architecture.md`](docs/architecture
 - **Work orders only move forward** (ADR-0028 §4): queued → delivered →
   running → stopped/failed, and an ended order never changes (a database
   trigger enforces it). Never add a path that revives one.
+- **Hub state lives in Postgres, not in the process** (ADR-0038): several
+  replicas run at once. The exception is a site's tunnel, which one replica
+  holds; reach it through `tunnel.Registry.Dial`, never by assuming it is here.
+- **The hub sends a person's settings files as data** (ADR-0039): paths and
+  text, checked again at the site, written by the agent with no more rights
+  than the session. They go only into the signed order, never into a stored
+  payload, an API answer or a log.
 - **Session pods never reach the cluster.** Private/reserved ranges are
   always denied (`engine/netguard`); only site admins open ranges, never
-  researchers, and never one containing a cluster address.
+  users, and never one containing a cluster address.
 
 ## Build, test, lint (mirrors CI)
+
+`.claude/skills/check/check.sh` runs all of this in containers, in parallel, on
+the working tree; it needs Docker, `npx` and `helm`, but not Go. The
+commands themselves:
 
 ```bash
 # Go
 gofmt -l .                      # must print nothing
 go vet ./...
-go test -p 1 ./...              # Postgres tests skip unless RP_TEST_DATABASE_URL is set:
-RP_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:5432/rp go test -p 1 ./...
+go test -p 1 ./...              # Postgres tests skip unless PP_TEST_DATABASE_URL is set:
+PP_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:5432/pp go test -p 1 ./...
 
 # Python (product services)
 ruff check . && ruff format --check .
 (cd product && pip install -e '.[dev]' && python -m pytest -q)
 
-# Chart (its CI, the full render + kubeconform loop, runs in public-pool: install/.github/workflows/chart.yaml)
+# Chart (CI also renders every example and runs kubeconform: .github/workflows/chart.yaml)
 helm dependency build charts/public-pool
 helm lint charts/public-pool -f charts/public-pool/examples/<example>.yaml
 
@@ -134,8 +156,10 @@ python3 .github/scripts/check-pins.py
 npx --yes @redocly/cli@2.79.0 lint engine/api/openapi.yaml product/api/openapi.yaml
 
 # Docs
-yamllint -d '{extends: relaxed, rules: {line-length: disable}, ignore: ["install/", "charts/", "examples/"]}' .
+yamllint -d '{extends: relaxed, rules: {line-length: disable}, ignore: ["charts/public-pool/templates/", "charts/public-pool/charts/"]}' .
 npx --yes markdownlint-cli2 "**/*.md"      # config in .markdownlint-cli2.yaml
+python3 .claude/skills/check/links.py .
+python3 .claude/skills/check/tooling.py .
 ```
 
 End-to-end flows: `deploy/k3s-local/` (`hub-e2e.py`, `scenarios.sh`) and
@@ -156,32 +180,62 @@ Checklist for a feature change (tick whatever applies):
 - [ ] **API**: new/changed endpoint → `engine/api/openapi.yaml` or
       `product/api/openapi.yaml` **and** `docs/security/authz-matrix.md`.
 - [ ] **Chart values**: `values.yaml` + `values.schema.json` +
-      `install/docs/chart-values.md` (+ an `examples/` profile if it's a new mode).
+      `docs/chart-values.md` (+ an `examples/` profile if it's a new mode).
 - [ ] **RBAC / admission**: `templates/site/rbac.yaml` or
       `admission-policy.yaml` changed → explain why in the commit and update
       the threat model if the agent's reach grows.
 - [ ] **DB**: new migration in `engine/hub/store/migrations/` (never edit an
       applied one).
-- [ ] **Metrics**: `install/docs/metrics.md`.
+- [ ] **Metrics**: `docs/metrics.md`.
 - [ ] **Security posture**: anything touching auth, tokens, cookies, keys,
       network policy, pod specs, or what a compromised hub/site can do →
       `docs/security/threat-model.md` and/or `docs/security/credentials.md`
-      (and `install/docs/openbao.md` for keys). Move items between "design" and
+      (and `docs/openbao.md` for keys). Move items between "design" and
       "implemented" honestly.
-- [ ] **Guides**: user-visible behavior → `install/docs/researcher-guide.md`,
-      `install/docs/site-admin-guide.md`, `install/docs/pool-operator-guide.md`,
-      `install/docs/quickstart.md` as relevant.
-- [ ] **Package doc comments** (`doc.go`, file headers): remove stale
-      "Phase 0 skeleton / not implemented" notes once code exists.
+- [ ] **Guides**: user-visible behavior → `docs/user-guide.md`,
+      `docs/site-admin-guide.md`, `docs/pool-operator-guide.md`,
+      `docs/quickstart.md` as relevant.
+- [ ] **Package doc comments** (`doc.go`, file headers): say what the package
+      does now; remove "not built" notes once code exists.
 - [ ] **README / architecture status**: if the phase or a headline capability
       changes.
 - [ ] **E2E**: extend `deploy/k3s-local/hub-e2e.py` for new user-visible flows.
 - [ ] **This file**: new invariant, command, directory, or gap → update
       `AGENTS.md`.
+- [ ] **Agent tooling**: every change, check that the skills, review agents and
+      hooks in `.claude/` still say what is true: names, paths, commands,
+      steps, roles, what is out of scope. Other agents act on them without
+      checking. Something agents will do again → add a skill, and its row
+      below. `.claude/skills/check/tooling.py` (in the `docs` checks and CI)
+      fails on a path, skill or agent that doesn't exist or isn't listed; it
+      can't tell whether the words are right.
 
 Wording rules: mark anything not built as **(design)** or `TODO(...)`; mark
 unverified claims about external systems `TODO(verify)`; never describe a
 planned control as if it were enforced.
+
+## Working with Claude Code
+
+Skills (`.claude/skills/`), used when they apply or by name:
+
+| Skill | For |
+|---|---|
+| `check` | Run what CI runs |
+| `docs-sync` | Find and fix what a change made untrue |
+| `new-adr` | Record a decision |
+| `chart-change` | Change the chart, values or examples |
+| `session-pod-change` | Change what the agent creates, and the fence with it |
+| `local-pool` | Run a whole pool locally, end to end |
+| `/release` | Cut a release (only when a person types it) |
+
+Review agents (`.claude/agents/`), both read-only: `security-reviewer` for
+anything on a trust boundary, `docs-auditor` for docs against code.
+
+Hooks (`.claude/settings.json`): `guard.py` refuses edits to a committed
+migration, to the chart's CRD copies, and any import of `product/` from
+`engine/`.
+`docs-reminder.py` asks once, when Claude stops with changed code but no
+changed docs or `.claude/`, whether either needs updating.
 
 ## Implementation status vs. docs (keep this list current)
 
@@ -204,10 +258,10 @@ them, and remove an entry here (and fix the doc) when the code lands:
   owner's login opens a session, and since ADR-0026 a session can't widen a
   service worker's scope or set cookies outside its path.
 - **Bundled OpenBao TLS**: its listener is plain HTTP inside the cluster,
-  behind a NetworkPolicy (install/docs/openbao.md).
+  behind a NetworkPolicy (docs/openbao.md).
 - **`PF-SESSION-EGRESS` live probe**: the check is static (known cluster
   addresses vs. the deny set), not a connection attempt from a session pod.
-- **Quick-join installer** (`install/deploy/quick-join/install.sh`): stub.
+- **Quick-join installer** (`deploy/quick-join/install.sh`): stub.
 - **Agent side of the site lifecycle** (ADR-0024): the agent doesn't read
   `engine.site.policy.drain`, there's no `public-pool-agent leave`, and a
   removed site's agent keeps retrying until uninstalled. The REST operations
@@ -216,8 +270,9 @@ them, and remove an entry here (and fix the doc) when the code lands:
   Remove and Delete are built.
 - **`Lost` sites and retention** (`engine.hub.siteLostAfter`): only
   `Unreachable` is computed.
-- **Portable workspaces and the Profile page** (ADR-0025): design only; no
-  object-storage home, STS, sync sidecar or profile editor yet.
+- **Portable workspaces** (ADR-0025): design only; no object-storage home, STS
+  or sync sidecar. Settings files (ADR-0039) are built, and one way: changes in
+  a session don't come back.
 - **ADR-0028 leftovers:** the bundled
   OpenBao still automounts the default token (its Kubernetes auth reads it;
   it may only call TokenReview); the hub/agent egress policies are verified
@@ -231,13 +286,23 @@ them, and remove an entry here (and fix the doc) when the code lands:
   but the only quota is a pod count per person (`maxSessionsPerUser`); no
   LimitRange, no Capsule tenancy; `engine.site.capacity.maxSessions` isn't
   enforced.
-- **Datasets, environment profiles, home mounts**: not built, nor the
-  `PF-DATASET-*`, `PF-INTERFACE`, `PF-REGISTRY-PULL` and other unbuilt
-  checks in install/docs/preflight.md. The admission fence allows emptyDir volumes
-  only: mounts need a fence change in the same release (ADR-0028).
-- **Site CRD controllers**: no `SiteOffer`, `WorkOrder`, `Session`,
-  `UserEnvironment` or `DatasetMount` objects are written; the agent renders
-  pods directly. No site audit log (the session namespace's annotations are
+- **Hub replicas** (ADR-0038): built and off by default
+  (`engine.hub.replicas: 1`). Bundled OpenBao still runs one instance.
+- **Approvals are checked at the hub only** (ADR-0037): the agent doesn't know
+  who is approved for which template.
+- **Agent restart during a launch**: nothing resumes an order that was
+  delivered but not yet running. If its pod exists, it is reaped at its idle
+  timeout or longest run.
+- **`web` images need `/bin/sh` and `awk`**: the init container runs them from
+  the session's own image, so distroless images fail to start.
+- **End-to-end tests aren't in CI**: `deploy/kind/e2e.sh` is a dry run, and
+  the rewritten quickstart hasn't been followed on a fresh cluster.
+- **Home mounts**: not built, nor `PF-INTERFACE`, `PF-REGISTRY-PULL` and the
+  other checks marked unbuilt in docs/preflight.md. The admission
+  fence allows emptyDir volumes only: mounts need a fence change in the same
+  release (ADR-0028).
+- **Site CRD controllers**: no `SiteOffer`, `WorkOrder` or `Session`
+  objects are written; the agent renders pods directly. No site audit log (the session namespace's annotations are
   the record), and the `public-pool` CLI is a stub.
 - **Release integrity** (threat model T-7): images and the chart are signed
   (cosign keyless), with SBOM and provenance, and everything is pinned
@@ -252,12 +317,12 @@ them, and remove an entry here (and fix the doc) when the code lands:
   requests and code lookups and confirmations are rate-limited; denials aren't audited.
 - **Values nothing reads**: `publicPool.auth.*` (except `existingSecret`,
   `issuer`, `provider`), `allowedIdPs`/`accessIdP`, `sessionScratch`,
-  `homeMount`, `tokenTTL`, `environments.*`, `engine.site.keyRotationPeriod`,
+  `homeMount`, `tokenTTL`, `engine.site.keyRotationPeriod`,
   `organization`/`contactURL`, `sessionLabels`, `platform.scheduling.sessions`,
-  `policyEngine`, `secrets.*`. install/docs/chart-values.md marks each **(design)**.
+  `policyEngine`, `secrets.*`. docs/chart-values.md marks each **(design)**.
 - **Product API operations without handlers**: the portal serves only
-  `/api/v1/sessions*`; `getMe`, datasets, environment profiles, audit and
-  metrics operations are spec-only, and `check-api-authz.py` checks specs,
+  `/api/v1/sessions*`; `getMe`, audit and metrics
+  operations are spec-only, and `check-api-authz.py` checks specs,
   not handlers.
 
 ## Working conventions

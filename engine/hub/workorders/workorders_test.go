@@ -10,12 +10,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Gin-G/public-pool-src/engine/api"
-	"github.com/Gin-G/public-pool-src/engine/hub/enrollment"
-	"github.com/Gin-G/public-pool-src/engine/hub/store/storetest"
-	"github.com/Gin-G/public-pool-src/engine/hub/workorders"
-	"github.com/Gin-G/public-pool-src/engine/keys"
-	"github.com/Gin-G/public-pool-src/engine/proof"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Gin-G/public-pool/engine/api"
+	"github.com/Gin-G/public-pool/engine/hub/enrollment"
+	"github.com/Gin-G/public-pool/engine/hub/store"
+	"github.com/Gin-G/public-pool/engine/hub/store/storetest"
+	"github.com/Gin-G/public-pool/engine/hub/workorders"
+	"github.com/Gin-G/public-pool/engine/keys"
+	"github.com/Gin-G/public-pool/engine/proof"
 )
 
 // joined returns a work-order service with one active, Ready site "alpha".
@@ -156,33 +159,46 @@ func TestMalformedOffers(t *testing.T) {
 // TestAdmitSerialized: two hub replicas launching for the same person at
 // once both check the limit; only one launch may get through when the limit
 // is one session. The check and the insert happen under one database lock,
-// not a lock in one process.
+// not a lock in one process. There are more launches than database
+// connections: launches waiting for the lock must not hold every connection,
+// or the one that has it can't finish its check.
 func TestAdmitSerialized(t *testing.T) {
 	ctx, first := joined(t)
-	second := &workorders.Service{Store: first.Store, Signer: first.Signer} // another replica
-	errFull := errors.New("full")
-	admit := func(ctx context.Context) error {
-		var n int
-		if err := first.Store.Pool.QueryRow(ctx, `SELECT count(*) FROM engine.work_orders
-			WHERE owner_sub = 'ann' AND type = 'session.v1' AND state IN ('queued', 'delivered', 'running')`).Scan(&n); err != nil {
-			return err
-		}
-		time.Sleep(50 * time.Millisecond) // widen the window a race would need
-		if n >= 1 {
-			return errFull
-		}
-		return nil
+	// Another replica, with its own connections.
+	db, err := store.Open(ctx, first.Store.Pool.Config().ConnString())
+	if err != nil {
+		t.Fatal(err)
 	}
-	results := make(chan error, 8)
-	for i := range 8 {
+	t.Cleanup(db.Close)
+	second := &workorders.Service{Store: db, Signer: first.Signer}
+	launches := 2*int(first.Store.Pool.Config().MaxConns) + 4
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	errFull := errors.New("full")
+	admit := func(pool *pgxpool.Pool) func(context.Context) error {
+		return func(ctx context.Context) error {
+			var n int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM engine.work_orders
+			WHERE owner_sub = 'ann' AND type = 'session.v1' AND state IN ('queued', 'delivered', 'running')`).Scan(&n); err != nil {
+				return err
+			}
+			time.Sleep(50 * time.Millisecond) // widen the window a race would need
+			if n >= 1 {
+				return errFull
+			}
+			return nil
+		}
+	}
+	results := make(chan error, launches)
+	for i := range launches {
 		svc := []*workorders.Service{first, second}[i%2]
 		go func() {
-			_, err := svc.Create(ctx, "alpha", workorders.TypeSession, "ann", json.RawMessage(`{}`), "", workorders.WithAdmit(admit))
+			_, err := svc.Create(ctx, "alpha", workorders.TypeSession, "ann", json.RawMessage(`{}`), "", workorders.WithAdmit(admit(svc.Store.Pool)))
 			results <- err
 		}()
 	}
 	created := 0
-	for range 8 {
+	for range launches {
 		switch err := <-results; {
 		case err == nil:
 			created++

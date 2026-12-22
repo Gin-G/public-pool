@@ -17,14 +17,14 @@ import (
 	"time"
 
 	"encoding/json"
-	"github.com/Gin-G/public-pool-src/engine/api"
-	"github.com/Gin-G/public-pool-src/engine/hub/enrollment"
-	"github.com/Gin-G/public-pool-src/engine/hub/mail"
-	"github.com/Gin-G/public-pool-src/engine/hub/store/storetest"
-	"github.com/Gin-G/public-pool-src/engine/hub/tunnel"
-	"github.com/Gin-G/public-pool-src/engine/hub/workorders"
-	"github.com/Gin-G/public-pool-src/engine/keys"
-	"github.com/Gin-G/public-pool-src/engine/proof"
+	"github.com/Gin-G/public-pool/engine/api"
+	"github.com/Gin-G/public-pool/engine/hub/enrollment"
+	"github.com/Gin-G/public-pool/engine/hub/mail"
+	"github.com/Gin-G/public-pool/engine/hub/store/storetest"
+	"github.com/Gin-G/public-pool/engine/hub/tunnel"
+	"github.com/Gin-G/public-pool/engine/hub/workorders"
+	"github.com/Gin-G/public-pool/engine/keys"
+	"github.com/Gin-G/public-pool/engine/proof"
 )
 
 func TestSafeReturn(t *testing.T) {
@@ -153,8 +153,8 @@ func TestRoles(t *testing.T) {
 		t.Fatalf("Cache-Control %q", cc)
 	}
 	// "no-referrer" makes browsers send "Origin: null" on form POSTs, which the CSRF check refuses.
-	if rp := w.Header().Get("Referrer-Policy"); rp != "same-origin" {
-		t.Fatalf("Referrer-Policy %q: must keep the Origin header on same-origin POSTs", rp)
+	if pp := w.Header().Get("Referrer-Policy"); pp != "same-origin" {
+		t.Fatalf("Referrer-Policy %q: must keep the Origin header on same-origin POSTs", pp)
 	}
 	if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") || !strings.Contains(csp, "form-action 'self' https://idp.test") {
 		t.Fatalf("CSP: %s", csp)
@@ -703,7 +703,7 @@ func TestAuthorizeSession(t *testing.T) {
 	// The owner: back to the session with a code that works with this state only.
 	w := jane.get(path)
 	loc, _ := url.Parse(w.Header().Get("Location"))
-	if w.Code != http.StatusSeeOther || loc.Host != "pool-sessions.test" || loc.Path != "/s/"+o.RouteID+"/_rp/auth" || loc.Query().Get("state") != state {
+	if w.Code != http.StatusSeeOther || loc.Host != "pool-sessions.test" || loc.Path != "/s/"+o.RouteID+"/_pp/auth" || loc.Query().Get("state") != state {
 		t.Fatalf("owner: %d %s", w.Code, w.Header().Get("Location"))
 	}
 	code := loc.Query().Get("code")

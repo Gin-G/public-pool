@@ -6,9 +6,15 @@ haven't verified against current upstream docs is marked `TODO(verify)`. If you
 maintain one of these projects and something here is wrong, please open an
 issue.
 
-**The gap:** none of the projects below is a cloud-native package that
-independent institutions install on clusters they already run, to give
-researchers interactive sessions next to their data from one front door.
+**The gap:** none of the projects below is a package that independent people
+and organizations install on Kubernetes clusters they already run, to offer
+interactive sessions to each other from one front door, with each cluster
+keeping the last word on who runs what.
+
+Most of these come from research computing, where the idea started (Research
+Pool, ADR-0036). TODO: compare with volunteer and marketplace computing
+(BOINC, Golem, Akash) and with multi-cluster Kubernetes tools (Open Cluster
+Management, Karmada, Liqo), which a general audience will ask about.
 
 ## OSPool and OSDF (PATh)
 
@@ -33,9 +39,8 @@ workloads, including JupyterHub. It shows that Kubernetes works well for
 research computing across institutions.
 
 The model differs: participating hardware joins one cluster run by one team.
-Public Pool instead leaves each institution running its **own** cluster and
-keeps site sovereignty (veto, drain, leave), local identity mapping, and data
-that stays under local control. TODO(verify): Nautilus's current onboarding
+Public Pool instead leaves each site running its **own** cluster and keeps
+site sovereignty (veto, drain, leave) and local identity mapping. TODO(verify): Nautilus's current onboarding
 model and whether it supports federating separately operated clusters.
 
 ## Chameleon
@@ -58,9 +63,8 @@ Kubernetes. It provides workspace lifecycle, authentication, and IDE access
 (including code-server and others) **within one organization's deployment**.
 
 It has no federation of independently operated sites, no data-locality
-placement across sites, and no pool-identity-to-site-POSIX mapping. It is a
-candidate launch backend at sites that already run it (ADR-0009). TODO(verify):
-current licensing split between open source and enterprise features, and
+placement across sites, and no pool-identity-to-site-POSIX mapping.
+TODO(verify): current licensing split between open source and enterprise features, and
 multi-cluster capabilities.
 
 ## Open OnDemand
@@ -71,10 +75,8 @@ provides shell access, file management, job submission, and interactive apps
 the center's own accounts. Many research institutions already offer it.
 
 Each OOD instance serves **one center** with that center's logins. There is no
-cross-institution front door or dataset-based placement. Public Pool should
-work alongside OOD (deep-linking or an adapter, ADR-0009) rather than replace
-it. TODO(verify): any OOD federation efforts and whether it has an API for
-programmatic app launch.
+cross-institution front door. Public Pool runs
+beside it rather than replacing it. TODO(verify): any OOD federation efforts.
 
 ## JupyterHub
 
@@ -96,4 +98,4 @@ backend (roadmap). TODO(verify): current multi-cluster spawner options.
 | Coder | No | Yes | Yes (one org) | No | No |
 | Open OnDemand | No | Yes | No (HPC portal) | No | Uses center accounts |
 | JupyterHub | No | Yes | Yes (one deployment) | No | Via site authenticator config |
-| **Public Pool** (design goals; nothing built yet) | Planned | Planned | Planned | Planned | Planned |
+| **Public Pool** | Yes | Yes | Yes | No (design, not scheduled) | Yes (`static`, `allocate`) |

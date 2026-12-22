@@ -12,7 +12,7 @@ import httpx
 
 from . import metrics
 
-SESSION_HEADER = "X-RP-Session"
+SESSION_HEADER = "X-PP-Session"
 
 
 def valid_order_id(order_id: str) -> bool:
@@ -42,6 +42,9 @@ class User:
     # refuses session orders for anyone else.
     admin_sites: list[str] = field(default_factory=list)
     launch_sites: list[str] = field(default_factory=list)
+    # What they may launch at each: site -> template -> sizes, "*" for every
+    # one (ADR-0037). None from a hub that doesn't say; it still refuses.
+    launch_apps: dict[str, dict[str, list[str]]] | None = None
     style_url: str = "/static/style.css"
     # Maintenance windows to show on every page (ADR-0024): pool-wide ones
     # and those at sites this person may use, as the hub sends them.
@@ -56,6 +59,14 @@ class User:
 
     def may_launch_at(self, site: str) -> bool:
         return site in self.launch_sites
+
+    def approved_for(self, site: str, template: str, size: str) -> bool:
+        """A site admin approved them for this app at this size. For showing
+        the right choices: the hub checks every launch itself."""
+        if self.launch_apps is None:
+            return self.may_launch_at(site)
+        apps = self.launch_apps.get(site) or {}
+        return any(s in (size, "*") for t in (template, "*") for s in apps.get(t) or [])
 
     @property
     def may_launch(self) -> bool:
@@ -119,6 +130,7 @@ class HubClient:
             operator=bool(d.get("operator")),
             admin_sites=list(d.get("adminSites") or d.get("contactSites") or []),
             launch_sites=list(d.get("launchSites") or []),
+            launch_apps=d.get("launchApps"),
             style_url=d.get("styleURL") or "/static/style.css",
             notices=list(d.get("notices") or []),
             cookie=cookie,

@@ -14,28 +14,28 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Gin-G/public-pool-src/engine/api"
-	"github.com/Gin-G/public-pool-src/engine/hub/enrollment"
-	"github.com/Gin-G/public-pool-src/engine/hub/store/storetest"
-	"github.com/Gin-G/public-pool-src/engine/hub/workorders"
-	"github.com/Gin-G/public-pool-src/engine/keys"
-	"github.com/Gin-G/public-pool-src/engine/proof"
+	"github.com/Gin-G/public-pool/engine/api"
+	"github.com/Gin-G/public-pool/engine/hub/enrollment"
+	"github.com/Gin-G/public-pool/engine/hub/store/storetest"
+	"github.com/Gin-G/public-pool/engine/hub/workorders"
+	"github.com/Gin-G/public-pool/engine/keys"
+	"github.com/Gin-G/public-pool/engine/proof"
 )
 
 type fakeAuth struct{}
 
 func (fakeAuth) Authenticate(_ context.Context, tok string) (string, error) {
-	return "system:serviceaccount:rp:services", nil
+	return "system:serviceaccount:pp:services", nil
 }
 
 // ADR-0027 §2: reads answer only for the person signed in with the
-// X-RP-Session cookie. No owner parameter, no "everyone", no path tricks,
+// X-PP-Session cookie. No owner parameter, no "everyone", no path tricks,
 // and never another person's order or a signed order.
 func TestReadsAreTheCallersOnly(t *testing.T) {
 	st := storetest.New(t)
 	ctx := context.Background()
 	orders := &workorders.Service{Store: st, Signer: keys.NewMemory()}
-	a := &API{Auth: fakeAuth{}, Callers: []string{"system:serviceaccount:rp:services"}, Store: st, Orders: orders}
+	a := &API{Auth: fakeAuth{}, Callers: []string{"system:serviceaccount:pp:services"}, Store: st, Orders: orders}
 	mux := http.NewServeMux()
 	a.Register(mux)
 	srv := httptest.NewServer(mux)

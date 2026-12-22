@@ -1,6 +1,6 @@
 # ADR-0005: Allocation and project verification at login (spike)
 
-- **Status:** Proposed. **This is a spike, not a decision.** Do not build against an assumed API.
+- **Status:** Withdrawn (2026-12-21): the project lead dropped the allocation design (ADR-0036 §4). It was a spike, never a decision.
 - **Date:** 2026-11-16
 - **Related:** docs/identity-mapping.md §5 and Q1, ADR-0004, threat model T-1 (open question 1)
 

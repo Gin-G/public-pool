@@ -11,7 +11,7 @@ import (
 
 	"sigs.k8s.io/yaml"
 
-	"github.com/Gin-G/public-pool-src/product/identity"
+	"github.com/Gin-G/public-pool/product/identity"
 )
 
 const (
@@ -62,7 +62,7 @@ type Options struct {
 	AllowSharedUID bool
 }
 
-// Validate applies install/docs/identity-mapping.md §4.1 and returns every problem
+// Validate applies docs/identity-mapping.md §4.1 and returns every problem
 // found (not just the first), so an admin can fix them in one pass.
 func (m *Map) Validate(o Options) []error {
 	var errs []error

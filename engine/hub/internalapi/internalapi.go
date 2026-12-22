@@ -27,15 +27,16 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/Gin-G/public-pool-src/engine/api"
-	engineconfig "github.com/Gin-G/public-pool-src/engine/config"
-	"github.com/Gin-G/public-pool-src/engine/hub/access"
-	"github.com/Gin-G/public-pool-src/engine/hub/limits"
-	"github.com/Gin-G/public-pool-src/engine/hub/maintenance"
-	"github.com/Gin-G/public-pool-src/engine/hub/store"
-	"github.com/Gin-G/public-pool-src/engine/hub/templates"
-	"github.com/Gin-G/public-pool-src/engine/hub/tunnel"
-	"github.com/Gin-G/public-pool-src/engine/hub/workorders"
+	"github.com/Gin-G/public-pool/engine/api"
+	engineconfig "github.com/Gin-G/public-pool/engine/config"
+	"github.com/Gin-G/public-pool/engine/hub/access"
+	"github.com/Gin-G/public-pool/engine/hub/homestore"
+	"github.com/Gin-G/public-pool/engine/hub/limits"
+	"github.com/Gin-G/public-pool/engine/hub/maintenance"
+	"github.com/Gin-G/public-pool/engine/hub/store"
+	"github.com/Gin-G/public-pool/engine/hub/templates"
+	"github.com/Gin-G/public-pool/engine/hub/tunnel"
+	"github.com/Gin-G/public-pool/engine/hub/workorders"
 )
 
 // Audience of the projected tokens callers present.
@@ -66,7 +67,7 @@ func (t TokenReviewer) Authenticate(ctx context.Context, token string) (string, 
 
 type API struct {
 	Auth Authenticator
-	// Callers are the identities allowed, e.g. system:serviceaccount:public-pool:rp-public-pool-services.
+	// Callers are the identities allowed, e.g. system:serviceaccount:public-pool:pp-public-pool-services.
 	Callers []string
 	Store   *store.Store
 	Access  *access.Service
@@ -134,7 +135,11 @@ type WebSession struct {
 	AdminSites   []string `json:"adminSites"`
 	// LaunchSites are where this person may launch sessions (ADR-0017).
 	LaunchSites []string `json:"launchSites"`
-	StyleURL    string   `json:"styleURL,omitempty"`
+	// LaunchApps is what they may launch at each of those (ADR-0037):
+	// site -> template -> sizes, with "*" for every template or every size.
+	// The pages use it to show only that; createOrder enforces it.
+	LaunchApps map[string]map[string][]string `json:"launchApps"`
+	StyleURL   string                         `json:"styleURL,omitempty"`
 	// Notices: maintenance windows to show this person on every page:
 	// pool-wide ones, and those at sites they may launch at or manage
 	// (all sites for operators) (ADR-0024).
@@ -200,6 +205,14 @@ func (a *API) resolve(w http.ResponseWriter, r *http.Request) {
 	s.AdminSites = append([]string{}, roles.AdminSites...)
 	s.ContactSites = s.AdminSites
 	s.LaunchSites = roles.LaunchSites()
+	s.LaunchApps = map[string]map[string][]string{}
+	for _, site := range s.LaunchSites {
+		apps := map[string][]string{}
+		for _, p := range roles.Approved(site) {
+			apps[p.Template] = append(apps[p.Template], p.Size)
+		}
+		s.LaunchApps[site] = apps
+	}
 	s.StyleURL = a.StyleURL
 	s.Notices = []Notice{}
 	if a.Maintenance != nil {
@@ -251,6 +264,11 @@ func (a *API) offers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	connected, err := a.Tunnels.Reachable(r.Context())
+	if err != nil {
+		a.fail(w, "offers", err)
+		return
+	}
 	now := time.Now().UTC()
 	out := make([]siteOffer, 0, len(list))
 	for _, o := range list {
@@ -268,7 +286,7 @@ func (a *API) offers(w http.ResponseWriter, r *http.Request) {
 		if sizes == nil {
 			sizes = []engineconfig.Flavor{}
 		}
-		so := siteOffer{SiteOffer: o, Connected: a.Tunnels.Connected(o.Site), Templates: ts, Sizes: sizes, Maintenance: []Notice{}}
+		so := siteOffer{SiteOffer: o, Connected: slices.Contains(connected, o.Site), Templates: ts, Sizes: sizes, Maintenance: []Notice{}}
 		for _, w := range open {
 			if w.Site == o.Site {
 				so.Maintenance = append(so.Maintenance, notices([]maintenance.Window{w}, now)...)
@@ -378,16 +396,16 @@ func (a *API) createOrder(w http.ResponseWriter, r *http.Request) {
 	// The hub decides who may launch, not the caller (ADR-0017): the services
 	// check too, but a session order for someone without access is refused here.
 	if in.Type == workorders.TypeSession {
-		ok, err := a.Access.MayLaunchAt(r.Context(), in.Owner, in.Site)
+		roles, err := a.Access.Roles(r.Context(), in.Owner)
 		if err != nil {
 			a.fail(w, "createWorkOrder", err)
 			return
 		}
-		if !ok {
+		if !slices.Contains(roles.LaunchSites(), in.Site) {
 			problem(w, http.StatusForbidden, "you don't have access to launch at this site")
 			return
 		}
-		payload, admit, status, msg, err := a.sessionPayload(r.Context(), in.Site, in.Template, in.Flavor, in.Owner)
+		payload, admit, status, msg, err := a.sessionPayload(r.Context(), in.Site, in.Template, in.Flavor, in.Owner, roles)
 		if err != nil {
 			a.fail(w, "createWorkOrder", err)
 			return
@@ -398,12 +416,23 @@ func (a *API) createOrder(w http.ResponseWriter, r *http.Request) {
 		}
 		in.Payload = payload
 		opts = append(opts, workorders.WithAdmit(admit))
+		// Their settings files, for the session's home (ADR-0039).
+		files, err := (&homestore.Service{Store: a.Store}).List(r.Context(), in.Owner)
+		if err != nil {
+			a.fail(w, "createWorkOrder", err)
+			return
+		}
+		if len(files) > 0 {
+			opts = append(opts, workorders.WithOnce(map[string]any{"files": files}))
+		}
 	}
 	o, err := a.Orders.Create(r.Context(), in.Site, in.Type, in.Owner, in.Payload, in.Stops, opts...)
 	var ve limits.ValidationError
 	switch {
 	case errors.As(err, &ve):
 		problem(w, http.StatusConflict, ve.Msg)
+	case errors.Is(err, errNotApproved):
+		problem(w, http.StatusForbidden, notApproved)
 	case errors.Is(err, workorders.ErrBadRequest):
 		problem(w, http.StatusBadRequest, "malformed work order")
 	case errors.Is(err, workorders.ErrSiteState):
@@ -423,16 +452,21 @@ func (a *API) createOrder(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+const notApproved = "a site admin hasn't approved you for that app at that size; ask for it on My sites"
+
+var errNotApproved = errors.New("not approved")
+
 // sessionPayload resolves a template at a site into a session.v1 payload,
-// refusing anything not launchable there (status and msg set).
+// refusing anything not launchable there, or that the site's admins haven't
+// approved the owner for (ADR-0037; status and msg set).
 //
 // The payload also carries the owner's email, and nothing else about them:
 // the site names their account and namespace after it and has a contact if
 // a session misbehaves (project lead, 2026-11-19).
 //
-// admit checks the launch limits; Create runs it under the pool-wide launch
+// admit checks the approval again, and the launch limits; Create runs it under the pool-wide launch
 // lock, in the transaction that inserts the order (workorders.WithAdmit).
-func (a *API) sessionPayload(ctx context.Context, site, name, flavor, owner string) (payload json.RawMessage, admit func(context.Context) error, status int, msg string, err error) {
+func (a *API) sessionPayload(ctx context.Context, site, name, flavor, owner string, roles access.Roles) (payload json.RawMessage, admit func(context.Context) error, status int, msg string, err error) {
 	var email string
 	if err := a.Store.Pool.QueryRow(ctx, "SELECT coalesce((SELECT email FROM engine.people WHERE sub = $1), '')", owner).Scan(&email); err != nil {
 		return nil, nil, 0, "", err
@@ -460,10 +494,20 @@ func (a *API) sessionPayload(ctx context.Context, site, name, flavor, owner stri
 			continue
 		}
 		if flavor == "" && len(t.Sizes) > 0 {
+			// The first size they're approved for, else the refusal below.
 			flavor = t.Sizes[0]
+			for _, z := range t.Sizes {
+				if roles.MayLaunch(site, name, z) {
+					flavor = z
+					break
+				}
+			}
 		}
 		if !slices.Contains(t.Sizes, flavor) {
 			return nil, nil, http.StatusBadRequest, "that size isn't available for this template at this site", nil
+		}
+		if !roles.MayLaunch(site, name, flavor) {
+			return nil, nil, http.StatusForbidden, notApproved, nil
 		}
 		// The site runs its own definition of its chart templates; a console
 		// template travels in full, for the agent to check (ADR-0034).
@@ -515,6 +559,15 @@ func (a *API) sessionPayload(ctx context.Context, site, name, flavor, owner stri
 			payload["networks"] = nets
 		}
 		admit := func(ctx context.Context) error {
+			// Again, under the launch lock: an approval withdrawn since is
+			// either seen here, or its stop sees this order.
+			now, err := a.Access.Roles(ctx, owner)
+			if err != nil {
+				return err
+			}
+			if !now.MayLaunch(site, name, flavor) {
+				return errNotApproved
+			}
 			if a.Limits == nil {
 				return nil
 			}
@@ -529,7 +582,7 @@ func (a *API) sessionPayload(ctx context.Context, site, name, flavor, owner stri
 // SessionHeader carries the browser's console cookie on reads: the hub
 // answers for the person signed in with it, never for someone the caller
 // names (ADR-0027 §2).
-const SessionHeader = "X-RP-Session"
+const SessionHeader = "X-PP-Session"
 
 // caller is the person signed in with the request's SessionHeader cookie,
 // or "" after writing a 401.

@@ -22,8 +22,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Gin-G/public-pool-src/engine/api"
-	"github.com/Gin-G/public-pool-src/engine/hub/workorders"
+	"github.com/Gin-G/public-pool/engine/api"
+	"github.com/Gin-G/public-pool/engine/hub/workorders"
 )
 
 // PathPrefix is where sessions live on the sessions host: /s/<route>/ (ADR-0018).
@@ -31,11 +31,11 @@ const PathPrefix = "/s/"
 
 // routeCookiePrefix names each session's browser cookie, scoped to its path
 // (__Secure-, not __Host-: a __Host- cookie must have Path=/).
-const routeCookiePrefix = "__Secure-rp_s_"
+const routeCookiePrefix = "__Secure-pp_s_"
 
 // stateCookiePrefix names the short-lived state cookie set while a browser
 // goes to the console to prove it is the owner's login (ADR-0023 §1).
-const stateCookiePrefix = "__Secure-rp_st_"
+const stateCookiePrefix = "__Secure-pp_st_"
 
 // AuthorizePath is the console page that checks the signed-in person owns a
 // session and sends them back with a one-time code.
@@ -271,10 +271,10 @@ func (h *SessionHandler) serve(w http.ResponseWriter, r *http.Request, hostSite,
 
 	stateCookie := stateCookiePrefix + route
 
-	// Back from the console: /s/<route>/_rp/auth?code=…&state=…. The state
+	// Back from the console: /s/<route>/_pp/auth?code=…&state=…. The state
 	// must be the one this browser was given, so a link someone else forwards
 	// (with their code) is useless here.
-	if rest == "/_rp/auth" {
+	if rest == "/_pp/auth" {
 		q := r.URL.Query()
 		st, err := r.Cookie(stateCookie)
 		id := ""
@@ -557,7 +557,7 @@ func confineResponse(hdr http.Header, base string, strip bool) {
 // "/s/<route>/"). It drops any Domain attribute, so the cookie stays on the
 // sessions host and never reaches sibling hosts. A Path outside base becomes
 // base plus that path for a session whose prefix is stripped (it serves at
-// its own root), else base itself. Cookies named like the hub's (__Secure-rp_,
+// its own root), else base itself. Cookies named like the hub's (__Secure-pp_,
 // which would shadow the route and state cookies) or __Host- (which must have
 // Path=/) are dropped: ok is false.
 func scopeCookie(setCookie, base string, strip bool) (string, bool) {
@@ -565,7 +565,7 @@ func scopeCookie(setCookie, base string, strip bool) (string, bool) {
 	parts := strings.Split(setCookie, ";")
 	name, _, _ := strings.Cut(strings.TrimSpace(parts[0]), "=")
 	name = strings.TrimSpace(name)
-	if hasPrefixFold(name, "__Secure-rp_") || hasPrefixFold(name, "__Host-") {
+	if hasPrefixFold(name, "__Secure-pp_") || hasPrefixFold(name, "__Host-") {
 		return "", false
 	}
 	out := []string{parts[0]}

@@ -56,7 +56,7 @@ func TestPrefixRewrites(t *testing.T) {
 		}
 	}
 	// Cookies that would shadow the hub's own are dropped, in either mode.
-	for _, in := range []string{"__Secure-rp_s_other=x; Path=/s/other/", "__secure-RP_st_abc=x", "__Host-x=1; Path=/; Secure", " __Secure-rp_s_abc=forged"} {
+	for _, in := range []string{"__Secure-pp_s_other=x; Path=/s/other/", "__secure-PP_st_abc=x", "__Host-x=1; Path=/; Secure", " __Secure-pp_s_abc=forged"} {
 		for _, strip := range []bool{true, false} {
 			if got, ok := scopeCookie(in, base, strip); ok {
 				t.Errorf("%q (strip %v) kept as %q", in, strip, got)
@@ -70,7 +70,7 @@ func TestConfineResponse(t *testing.T) {
 	h.Set("Service-Worker-Allowed", "/")
 	h.Set("Clear-Site-Data", `"cookies"`)
 	h.Add("Set-Cookie", "a=1; Path=/")
-	h.Add("Set-Cookie", "__Secure-rp_s_zzz=forged; Path=/s/zzz/")
+	h.Add("Set-Cookie", "__Secure-pp_s_zzz=forged; Path=/s/zzz/")
 	h.Add("Set-Cookie", "b=2; Domain =example.org; Path\t=/")
 	h.Set("Content-Type", "text/html")
 	confineResponse(h, "/s/abc/", false)

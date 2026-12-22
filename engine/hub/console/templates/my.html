@@ -14,9 +14,9 @@
 <section>
   <h2>Sites you can use</h2>
   {{with .LaunchSites}}
-  <ul class="sitelist">{{range .}}<li><strong>{{.}}</strong>{{if has $.Data.AdminSites .}} <span class="kind invited">site admin</span>{{end}}</li>{{end}}</ul>
+  <ul class="sitelist">{{range .}}<li><strong>{{.}}</strong>{{if has $.Data.AdminSites .}} <span class="kind invited">site admin</span>{{end}} <span class="hint">You may launch: {{approvals ($sess.Roles.Approved .)}}</span></li>{{end}}</ul>
   <p><a class="button" href="/app/">Launch a session</a></p>
-  {{else}}<p class="empty">You don't have access to any site yet. Ask for it below; a site admin or a pool operator decides.</p>{{end}}
+  {{else}}<p class="empty">You don't have access to any site yet. Ask for an app below; the site's admins decide.</p>{{end}}
 </section>
 
 {{with .Tiles}}
@@ -35,24 +35,25 @@
 </section>
 {{end}}
 
-<section>
-  <h2>Ask for access to a site</h2>
-  {{with .OtherSites}}
+<section id="ask">
+  <h2>Ask for an app</h2>
+  <p class="hint">Each site's admins approve who may launch what, and at which size.</p>
+  {{with .Askable}}
   <form method="post" action="/my/access-requests" class="inline">
     <input type="hidden" name="csrf" value="{{$csrf}}">
-    <label>Site
-      <select name="site" required>{{range .}}<option value="{{.}}">{{.}}</option>{{end}}</select>
+    <label>App, size and site
+      <select name="want" required>{{range .}}{{$site := .Site}}<optgroup label="{{.Site}}">{{range .Options}}<option value="{{.Value $site}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}</select>
     </label>
-    <label class="grow">Note for the site's admins (optional) <input name="note" maxlength="500" placeholder="project, what you'd like to run"></label>
+    <label class="grow">Note for the site's admins (optional) <input name="note" maxlength="500" placeholder="what you'd use it for"></label>
     <button type="submit">Ask</button>
   </form>
-  {{else}}<p class="empty">There are no other sites to ask for.</p>{{end}}
+  {{else}}<p class="empty">There's nothing more to ask for: no site offers an app that you can't launch already or haven't asked for.</p>{{end}}
   {{with .AccessRequests}}
   <details class="history">
     <summary>Your access requests <span class="hint">({{len .}})</span></summary>
     <table>
-      <tr><th>Site</th><th>Status</th><th>Asked</th></tr>
-      {{range .}}<tr><td><strong>{{.Site}}</strong></td><td><span class="state {{.State}}">{{.State}}</span> {{if eq .State "pending"}}<span class="hint">waiting for a site admin</span>{{else}}{{with .DecidedBy}}<span class="hint">by {{.}}</span>{{end}}{{with .DecisionNote}} <span class="hint">· {{.}}</span>{{end}}{{end}}</td><td title="{{ts .RequestedAt}}">{{ago .RequestedAt}}</td></tr>{{end}}
+      <tr><th>App</th><th>Site</th><th>Status</th><th>Asked</th></tr>
+      {{range .}}<tr><td>{{template "asked-for" .}}</td><td><strong>{{.Site}}</strong></td><td><span class="state {{.State}}">{{.State}}</span> {{if eq .State "pending"}}<span class="hint">waiting for a site admin</span>{{else}}{{with .DecidedBy}}<span class="hint">by {{.}}</span>{{end}}{{with .DecisionNote}} <span class="hint">· {{.}}</span>{{end}}{{end}}</td><td title="{{ts .RequestedAt}}">{{ago .RequestedAt}}</td></tr>{{end}}
     </table>
   </details>
   {{end}}
@@ -65,10 +66,11 @@
 <section>
   <h2>Asking to use your sites</h2>
   <table>
-    <tr><th>Who</th><th>Site</th><th>Note</th><th>Asked</th><th></th></tr>
+    <tr><th>Who</th><th>Wants</th><th>Site</th><th>Note</th><th>Asked</th><th></th></tr>
     {{range .}}
     <tr>
       <td title="{{.Sub}}">{{.Display}}</td>
+      <td>{{template "asked-for" .}}</td>
       <td><a href="/sites/{{.Site}}">{{.Site}}</a></td>
       <td>{{.Note}}</td>
       <td title="{{ts .RequestedAt}}">{{ago .RequestedAt}}</td>
@@ -121,7 +123,7 @@
     <input type="hidden" name="csrf" value="{{$csrf}}">
     <label>Site name <input name="site" required pattern="[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?" placeholder="uni-gpu1" autocomplete="off"></label>
     <label class="grow">Organization <input name="organization" maxlength="200"></label>
-    <label class="grow">What you'd share (optional) <input name="note" maxlength="1000" placeholder="datasets, GPUs, …"></label>
+    <label class="grow">What you'd share (optional) <input name="note" maxlength="1000" placeholder="8 cores, 32 GB, one GPU"></label>
     <button type="submit">Ask to host</button>
   </form>
   <p class="hint">A pool operator reviews it. If they agree, your invitation appears on this tab.</p>

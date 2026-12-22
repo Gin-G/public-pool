@@ -12,10 +12,10 @@ import (
 	apiextclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/Gin-G/public-pool-src/engine/config"
+	"github.com/Gin-G/public-pool/engine/config"
 )
 
-// Severity decides what a failed check does (install/docs/preflight.md "Checks").
+// Severity decides what a failed check does (docs/preflight.md "Checks").
 type Severity string
 
 const (

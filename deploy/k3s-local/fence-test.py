@@ -17,7 +17,7 @@ import sys
 import yaml
 
 FIX, TEST, CONTAINER = sys.argv[1], sys.argv[2], sys.argv[3]
-AS = "system:serviceaccount:public-pool:rp-public-pool-agent"
+AS = "system:serviceaccount:public-pool:pp-public-pool-agent"
 
 
 def load(n):
@@ -103,7 +103,7 @@ expect(
     mut(
         ns,
         lambda o: (
-            o["metadata"].__setitem__("name", "rp-s-x1"),
+            o["metadata"].__setitem__("name", "pp-s-x1"),
             o["metadata"]["labels"].__setitem__("team", "trusted"),
         ),
     ),
@@ -114,7 +114,7 @@ expect(
     mut(
         ns,
         lambda o: (
-            o["metadata"].__setitem__("name", "rp-s-x2"),
+            o["metadata"].__setitem__("name", "pp-s-x2"),
             o["metadata"]["annotations"].__setitem__(
                 "scheduler.alpha.kubernetes.io/node-selector", "x=y"
             ),
@@ -127,7 +127,7 @@ expect(
     mut(
         ns,
         lambda o: (
-            o["metadata"].__setitem__("name", "rp-s-x3"),
+            o["metadata"].__setitem__("name", "pp-s-x3"),
             o["metadata"]["labels"].__setitem__(
                 "pod-security.kubernetes.io/enforce", "baseline"
             ),
@@ -154,7 +154,7 @@ expect(
     {
         "apiVersion": "v1",
         "kind": "Service",
-        "metadata": {"name": "x", "namespace": "rp-s-jane"},
+        "metadata": {"name": "x", "namespace": "pp-s-jane"},
         "spec": {"type": "ExternalName", "externalName": "kubernetes.default.svc"},
     },
 )
@@ -162,7 +162,7 @@ print("== network policies")
 expect(
     "deny",
     "delete the session policy",
-    args=["delete", "networkpolicy", "sessions", "-n", "rp-s-jane", "--dry-run=server"],
+    args=["delete", "networkpolicy", "sessions", "-n", "pp-s-jane", "--dry-run=server"],
 )
 expect(
     "deny",
@@ -378,7 +378,7 @@ expect(
     mut(
         pod,
         lambda o: o["spec"]["volumes"].append(
-            {"name": "d", "persistentVolumeClaim": {"claimName": "dataset"}}
+            {"name": "d", "persistentVolumeClaim": {"claimName": "shared"}}
         ),
     ),
 )
@@ -480,7 +480,7 @@ expect(
     {
         "apiVersion": "v1",
         "kind": "PersistentVolumeClaim",
-        "metadata": {"name": "x", "namespace": "rp-s-jane"},
+        "metadata": {"name": "x", "namespace": "pp-s-jane"},
         "spec": {
             "accessModes": ["ReadWriteOnce"],
             "resources": {"requests": {"storage": "1Gi"}},
@@ -493,7 +493,7 @@ expect(
     {
         "apiVersion": "v1",
         "kind": "LimitRange",
-        "metadata": {"name": "x", "namespace": "rp-s-jane"},
+        "metadata": {"name": "x", "namespace": "pp-s-jane"},
         "spec": {"limits": [{"type": "Container"}]},
     },
 )
@@ -514,7 +514,7 @@ pns = {
     "apiVersion": "v1",
     "kind": "Namespace",
     "metadata": {
-        "name": "rp-s-preflight-abcde",
+        "name": "pp-s-preflight-abcde",
         "labels": {
             "public-pool.io/component": "preflight",
             "app.kubernetes.io/managed-by": "public-pool-agent",
@@ -523,12 +523,12 @@ pns = {
     },
 }
 expect("allow", "preflight scratch namespace", pns, dry=False)
-prb = mut(rb, lambda o: o["metadata"].__setitem__("namespace", "rp-s-preflight-abcde"))
+prb = mut(rb, lambda o: o["metadata"].__setitem__("namespace", "pp-s-preflight-abcde"))
 expect("allow", "preflight role binding", prb, dry=False)
 ppod = {
     "apiVersion": "v1",
     "kind": "Pod",
-    "metadata": {"name": "probe", "namespace": "rp-s-preflight-abcde"},
+    "metadata": {"name": "probe", "namespace": "pp-s-preflight-abcde"},
     "spec": {
         "restartPolicy": "Never",
         "automountServiceAccountToken": False,
@@ -566,11 +566,11 @@ expect(
         "apiVersion": "v1",
         "kind": "PersistentVolumeClaim",
         "metadata": {
-            "name": "rp-preflight-storage",
-            "namespace": "rp-s-preflight-abcde",
+            "name": "pp-preflight-storage",
+            "namespace": "pp-s-preflight-abcde",
         },
         "spec": {
-            "volumeName": "dataset-pv",
+            "volumeName": "someones-pv",
             "accessModes": ["ReadWriteOnce"],
             "resources": {"requests": {"storage": "1Gi"}},
         },
@@ -583,8 +583,8 @@ expect(
         "apiVersion": "v1",
         "kind": "PersistentVolumeClaim",
         "metadata": {
-            "name": "rp-preflight-storage",
-            "namespace": "rp-s-preflight-abcde",
+            "name": "pp-preflight-storage",
+            "namespace": "pp-s-preflight-abcde",
         },
         "spec": {
             "accessModes": ["ReadWriteOnce"],
@@ -598,7 +598,7 @@ expect(
     {
         "apiVersion": "networking.k8s.io/v1",
         "kind": "NetworkPolicy",
-        "metadata": {"name": "rp-preflight-deny", "namespace": "rp-s-preflight-abcde"},
+        "metadata": {"name": "pp-preflight-deny", "namespace": "pp-s-preflight-abcde"},
         "spec": {
             "podSelector": {"matchLabels": {"public-pool.io/probe": "x"}},
             "policyTypes": ["Ingress"],
@@ -608,7 +608,7 @@ expect(
 expect(
     "deny",
     "Service in a preflight namespace",
-    mut(svc, lambda o: o["metadata"].__setitem__("namespace", "rp-s-preflight-abcde")),
+    mut(svc, lambda o: o["metadata"].__setitem__("namespace", "pp-s-preflight-abcde")),
 )
 print("== outside its namespaces")
 expect(

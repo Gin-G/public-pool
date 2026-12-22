@@ -23,7 +23,7 @@ from .settings import Settings
 
 log = logging.getLogger(__name__)
 
-SESSION_COOKIE = "__Host-rp_session"
+SESSION_COOKIE = "__Host-pp_session"
 
 # Launching needs a recent enough sign-in: each site checks the person's ID
 # token with the identity provider (ADR-0023).
@@ -133,15 +133,26 @@ def create_app(settings: Settings, hub: HubClient | None = None) -> FastAPI:
             raise TypeError("offer")
         # The hub sends the templates launchable at this site (its own,
         # as the site configured it), each with the sizes it may use.
+        # Only those the site's admins approved this person for are theirs to
+        # launch; the rest they may ask for (ADR-0037).
         # The site's sizes in full (CPU, memory, GPUs), as the hub has them.
         sizes = {f.get("name"): f for f in o.get("sizes") or offer.get("flavors") or []}
-        o["templates"] = [
-            {
-                **t,
-                "sizeInfo": [sizes.get(n, {"name": n}) for n in t.get("sizes") or []],
-            }
-            for t in o.get("templates") or []
-        ]
+        approved, askable = [], []
+        for t in o.get("templates") or []:
+            mine = [
+                n
+                for n in t.get("sizes") or []
+                if user.approved_for(o["site"], t["name"], n)
+            ]
+            others = [n for n in t.get("sizes") or [] if n not in mine]
+            if mine:
+                info = [sizes.get(n, {"name": n}) for n in mine]
+                approved.append(
+                    {**t, "sizes": mine, "sizeInfo": info, "askable": others}
+                )
+            else:
+                askable.append({**t, "title": t.get("title") or t["name"]})
+        o["templates"], o["askable"] = approved, askable
         o["phase"] = offer.get("phase", "Unknown")
         # Why a site isn't Ready: its failing checks, as reason codes.
         o["problems"] = [
@@ -195,7 +206,12 @@ def create_app(settings: Settings, hub: HubClient | None = None) -> FastAPI:
                     },
                 )
                 a["sites"].append(
-                    {"offer": o, "sizes": t["sizeInfo"], "launchable": o["launchable"]}
+                    {
+                        "offer": o,
+                        "sizes": t["sizeInfo"],
+                        "askable": t["askable"],
+                        "launchable": o["launchable"],
+                    }
                 )
         for a in apps.values():
             a["launchable"] = any(x["launchable"] for x in a["sites"])
@@ -342,7 +358,7 @@ def create_app(settings: Settings, hub: HubClient | None = None) -> FastAPI:
             return message(
                 request,
                 "No such app",
-                "No site you can use offers that app.",
+                "No site offers that app to you. If one hosts it, ask for it on My sites.",
                 404,
                 user,
             )
@@ -645,12 +661,20 @@ def create_app(settings: Settings, hub: HubClient | None = None) -> FastAPI:
             why = problem_list(offer)
             msg = f"That site isn't taking sessions: its safety checks are failing ({why})."
             return msg + " Its admins can see what to fix.", "refused"
+        not_approved = (
+            "A site admin hasn't approved you for that app at that size. Ask for it on My sites.",
+            "refused",
+        )
+        if any(t["name"] == template for t in (offer or {}).get("askable", [])):
+            return not_approved
         if offer is None or not offer["launchable"]:
             return "That site isn't available right now.", "refused"
         tpl = next((t for t in offer["templates"] if t.get("name") == template), None)
         if tpl is None:
             return "That site doesn't offer that template.", "refused"
         sizes = tpl.get("sizes") or []
+        if flavor in tpl["askable"]:
+            return not_approved
         if flavor and flavor not in sizes:
             return "That template can't use that size at this site.", "refused"
         try:

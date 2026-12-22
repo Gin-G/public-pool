@@ -14,6 +14,10 @@ var (
 		Namespace: "public_pool", Subsystem: "hub", Name: "tunnel_streams_total",
 		Help: "Connections to sessions through a site's tunnel, by result: ok, no_tunnel (the site isn't connected), refused (the agent couldn't reach the session), error.",
 	}, []string{"site", "result"})
+	forwarded = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "public_pool", Subsystem: "hub", Name: "tunnel_forwarded_total",
+		Help: "Connections to sessions this hub replica opened through the replica that holds the site's tunnel, by result: ok, no_tunnel (no replica holds one), error.",
+	}, []string{"site", "result"})
 	streamsOpen = prometheus.NewGauge(prometheus.GaugeOpts{
 		Namespace: "public_pool", Subsystem: "hub", Name: "tunnel_streams_open",
 		Help: "Connections to sessions open through tunnels now.",
@@ -26,5 +30,5 @@ var (
 
 // Collectors returns the tunnel and session proxy metrics.
 func Collectors() []prometheus.Collector {
-	return []prometheus.Collector{connections, streams, streamsOpen, proxied}
+	return []prometheus.Collector{connections, streams, forwarded, streamsOpen, proxied}
 }

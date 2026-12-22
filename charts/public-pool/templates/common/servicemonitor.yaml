@@ -1,0 +1,54 @@
+{{- /*
+ServiceMonitors (platform.monitoring.serviceMonitor.enabled; requires the
+Prometheus Operator CRDs). What each component exports: docs/metrics.md.
+
+  hub       Service <hub>-metrics, port http → :9090/metrics (its own
+            listener, apart from the internal API; ADR-0028 §5)
+  services  Service <fullname>-services, port metrics → :9090/metrics
+  agent     Service <fullname>-agent-metrics, port metrics → :9090/metrics
+*/ -}}
+{{- $sm := .Values.platform.monitoring.serviceMonitor }}
+{{- if $sm.enabled }}
+{{- $sys := include "public-pool.systemNamespace" . }}
+{{- $targets := list }}
+{{- if include "public-pool.isHub" . }}
+{{- $targets = append $targets (dict "component" "hub" "port" "http" "extra" (dict "public-pool.io/listener" "metrics")) }}
+{{- $targets = append $targets (dict "component" "services" "port" "metrics" "extra" (dict)) }}
+{{- end }}
+{{- if include "public-pool.isSite" . }}
+{{- $targets = append $targets (dict "component" "agent" "port" "metrics" "extra" (dict)) }}
+{{- end }}
+{{- range $t := $targets }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ printf "%s-%s" (include "public-pool.fullname" $) $t.component | trunc 63 | trimSuffix "-" }}
+  namespace: {{ $sys }}
+  labels:
+    {{- include "public-pool.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $t.component }}
+    {{- with $sm.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  namespaceSelector:
+    matchNames: [{{ $sys }}]
+  selector:
+    matchLabels:
+      {{- include "public-pool.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: {{ $t.component }}
+      {{- range $k, $v := $t.extra }}
+      {{ $k }}: {{ $v }}
+      {{- end }}
+  endpoints:
+    - port: {{ $t.port }}
+      path: /metrics
+      {{- with $sm.interval }}
+      interval: {{ . }}
+      {{- end }}
+      {{- with $sm.scrapeTimeout }}
+      scrapeTimeout: {{ . }}
+      {{- end }}
+{{- end }}
+{{- end }}

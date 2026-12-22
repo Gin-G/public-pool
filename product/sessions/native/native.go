@@ -27,13 +27,14 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/Gin-G/public-pool-src/engine/api"
-	engineconfig "github.com/Gin-G/public-pool-src/engine/config"
-	"github.com/Gin-G/public-pool-src/engine/durations"
-	"github.com/Gin-G/public-pool-src/engine/imageref"
-	"github.com/Gin-G/public-pool-src/engine/netguard"
-	productconfig "github.com/Gin-G/public-pool-src/product/config"
-	"github.com/Gin-G/public-pool-src/product/identity"
+	"github.com/Gin-G/public-pool/engine/api"
+	engineconfig "github.com/Gin-G/public-pool/engine/config"
+	"github.com/Gin-G/public-pool/engine/durations"
+	"github.com/Gin-G/public-pool/engine/homefiles"
+	"github.com/Gin-G/public-pool/engine/imageref"
+	"github.com/Gin-G/public-pool/engine/netguard"
+	productconfig "github.com/Gin-G/public-pool/product/config"
+	"github.com/Gin-G/public-pool/product/identity"
 )
 
 // Payloads of the work orders this backend handles (ADR-0016, ADR-0034).
@@ -57,6 +58,10 @@ type SessionPayload struct {
 	// hub resolved them for this site (ADR-0033); 0: no limit. The agent
 	// applies the stricter of these and its own chart's caps.
 	Timeouts *SessionTimeouts `json:"timeouts,omitempty"`
+	// Files: the owner's own settings files, for their home directory
+	// (ADR-0039). Data only: the agent checks them again and decides how
+	// they get there.
+	Files []homefiles.File `json:"files,omitempty"`
 }
 
 // SessionTimeouts are in seconds; 0 is no limit.
@@ -477,7 +482,7 @@ func ownerID(sub string) string {
 func (b *Backend) legacyNamespace(sub string) string { return b.SessionPrefix + ownerID(sub) }
 
 // Namespace is the readable session namespace for a person at this site:
-// <prefix><username>, e.g. rp-s-jdoe. When that name is taken by someone
+// <prefix><username>, e.g. pp-s-jdoe. When that name is taken by someone
 // else (two usernames that only differ in characters a namespace can't hold),
 // ensureNamespace falls back to <prefix><username>-<owner id>.
 func (b *Backend) Namespace(username, sub string) string {
@@ -593,8 +598,14 @@ func CheckWebPort(port int32) error {
 
 // pins parses the site's image pins (ADR-0032).
 func (b *Backend) pins() (imageref.Pins, error) {
-	// Pins are the site's own choice, like its templates: any registry.
-	return imageref.ParsePins(b.Sessions.ImagePins, []string{"*"})
+	return ParseSitePins(b.Sessions.ImagePins)
+}
+
+// ParseSitePins parses publicPool.sessions.imagePins. Pins are the site's own
+// choice, like its templates, so they may name any registry, whatever
+// allowedRegistries says (ADR-0034 §1).
+func ParseSitePins(pins []string) (imageref.Pins, error) {
+	return imageref.ParsePins(pins, []string{"*"})
 }
 
 // SessionBase is the path a session is served under on the sessions host
@@ -656,6 +667,9 @@ func (b *Backend) start(ctx context.Context, o api.WorkOrder) api.WorkOrderStatu
 	if o.RouteID == "" {
 		return failed("BadPayload", "the work order has no route")
 	}
+	if err := homefiles.Check(p.Files); err != nil {
+		return failed("SettingsInvalid", "your settings files: %v", err)
+	}
 	// Networks the hub may open: inside hubAllowedWithin, never this cluster.
 	within := b.Network.HubAllowedWithin
 	if within == nil {
@@ -706,6 +720,9 @@ func (b *Backend) start(ctx context.Context, o api.WorkOrder) api.WorkOrderStatu
 		home = "/home/user"
 	}
 	pod := b.pod(ns, name, o, iface, imageref.Canonical(img), flavor, who, home)
+	if len(p.Files) > 0 {
+		pod.Spec.InitContainers = append(pod.Spec.InitContainers, filesContainer(pod.Spec.InitContainers[0], home, p.Files))
+	}
 	// Timeouts (ADR-0033): Kubernetes itself ends the pod at its wall time;
 	// the agent stops it when idle (Reap).
 	idle, maxLifetime, err := b.sessionTimeouts(p)
@@ -733,6 +750,7 @@ func (b *Backend) start(ctx context.Context, o api.WorkOrder) api.WorkOrderStatu
 		},
 	}
 	if _, err := b.Kube.CoreV1().Services(ns).Create(ctx, svc, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+		b.discard(ctx, ns, o.RouteID)
 		return failed("ServiceError", "%v", err)
 	}
 	addr := fmt.Sprintf("%s.%s.svc:%d", name, ns, iface.Port)
@@ -744,6 +762,7 @@ func (b *Backend) start(ctx context.Context, o api.WorkOrder) api.WorkOrderStatu
 	b.mu.Unlock()
 
 	if st := b.waitReady(ctx, ns, name); st.State != "" {
+		b.discard(ctx, ns, o.RouteID)
 		return st
 	}
 	title := tpl.Title
@@ -1040,7 +1059,7 @@ func (b *Backend) pod(ns, name string, o api.WorkOrder, iface Interface, image s
 					AllowPrivilegeEscalation: &no,
 					Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 				},
-				VolumeMounts: []corev1.VolumeMount{{Name: "names", MountPath: "/rp-names"}},
+				VolumeMounts: []corev1.VolumeMount{{Name: "names", MountPath: "/pp-names"}},
 			}},
 			Volumes: []corev1.Volume{
 				{Name: "home", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
@@ -1051,21 +1070,49 @@ func (b *Backend) pod(ns, name string, o api.WorkOrder, iface Interface, image s
 	}
 }
 
-// namesScript writes /rp-names/passwd and /rp-names/group: the image's own
+// namesScript writes /pp-names/passwd and /pp-names/group: the image's own
 // files without any entry that clashes with the person's uid, name, or
 // groups (e.g. jovyan or coder at 1000), plus the person's entries.
 const namesScript = `set -eu
 shell=/bin/sh; [ -x /bin/bash ] && shell=/bin/bash
-touch /rp-names/passwd /rp-names/group
+touch /pp-names/passwd /pp-names/group
 if [ -r /etc/passwd ]; then
-  awk -F: -v u="$RP_UID" -v n="$RP_USER" '$3 != u && $1 != n' /etc/passwd > /rp-names/passwd
+  awk -F: -v u="$PP_UID" -v n="$PP_USER" '$3 != u && $1 != n' /etc/passwd > /pp-names/passwd
 fi
-printf '%s:x:%s:%s:%s:%s:%s\n' "$RP_USER" "$RP_UID" "$RP_GID" "$RP_USER" "$RP_HOME" "$shell" >> /rp-names/passwd
+printf '%s:x:%s:%s:%s:%s:%s\n' "$PP_USER" "$PP_UID" "$PP_GID" "$PP_USER" "$PP_HOME" "$shell" >> /pp-names/passwd
 if [ -r /etc/group ]; then
-  awk -F: -v gids=" $RP_GIDS " -v names=" $RP_GROUP_NAMES " 'index(gids, " " $3 " ") == 0 && index(names, " " $1 " ") == 0' /etc/group > /rp-names/group
+  awk -F: -v gids=" $PP_GIDS " -v names=" $PP_GROUP_NAMES " 'index(gids, " " $3 " ") == 0 && index(names, " " $1 " ") == 0' /etc/group > /pp-names/group
 fi
-printf '%s' "$RP_GROUPS" >> /rp-names/group
+printf '%s' "$PP_GROUPS" >> /pp-names/group
 `
+
+// filesScript writes the files in its arguments (a path, then its text) into
+// the home directory named by the first. The home is always empty before it.
+const filesScript = `set -eu
+umask 077
+cd "$1"; shift
+while [ "$#" -gt 1 ]; do
+  case "$1" in */*) mkdir -p "./${1%/*}" ;; esac
+  printf '%s' "$2" > "./$1"
+  shift 2
+done
+`
+
+// filesContainer puts the person's settings files into the session's home
+// (ADR-0039). Like names, it runs the session's own image as the person, with
+// the same limits, so it can do nothing the session itself couldn't.
+func filesContainer(names corev1.Container, home string, files []homefiles.File) corev1.Container {
+	c := *names.DeepCopy()
+	c.Name = "settings"
+	c.Env = slices.DeleteFunc(c.Env, func(e corev1.EnvVar) bool { return strings.HasPrefix(e.Name, "PP_") })
+	c.VolumeMounts = []corev1.VolumeMount{{Name: "home", MountPath: home}}
+	c.Command = []string{"/bin/sh", "-c", filesScript, "sh", home}
+	for _, f := range homefiles.ForLogin(files) {
+		// Kubernetes expands $(NAME) in commands, and "$$" to "$".
+		c.Command = append(c.Command, f.Path, strings.ReplaceAll(f.Content, "$", "$$"))
+	}
+	return c
+}
 
 // namesEnv passes the person's account and groups to namesScript.
 func namesEnv(who identity.SiteIdentity, home string) []corev1.EnvVar {
@@ -1094,13 +1141,13 @@ func namesEnv(who identity.SiteIdentity, home string) []corev1.EnvVar {
 		names = append(names, name)
 	}
 	return []corev1.EnvVar{
-		{Name: "RP_USER", Value: who.Username},
-		{Name: "RP_UID", Value: fmt.Sprint(who.UID)},
-		{Name: "RP_GID", Value: fmt.Sprint(who.GID)},
-		{Name: "RP_HOME", Value: home},
-		{Name: "RP_GIDS", Value: strings.Join(ids, " ")},
-		{Name: "RP_GROUP_NAMES", Value: strings.Join(names, " ")},
-		{Name: "RP_GROUPS", Value: strings.Join(lines, "")},
+		{Name: "PP_USER", Value: who.Username},
+		{Name: "PP_UID", Value: fmt.Sprint(who.UID)},
+		{Name: "PP_GID", Value: fmt.Sprint(who.GID)},
+		{Name: "PP_HOME", Value: home},
+		{Name: "PP_GIDS", Value: strings.Join(ids, " ")},
+		{Name: "PP_GROUP_NAMES", Value: strings.Join(names, " ")},
+		{Name: "PP_GROUPS", Value: strings.Join(lines, "")},
 	}
 }
 
@@ -1126,12 +1173,19 @@ func (b *Backend) waitReady(ctx context.Context, ns, name string) api.WorkOrderS
 			if p.Status.Phase == corev1.PodFailed || p.Status.Phase == corev1.PodSucceeded {
 				return failed("SessionExited", "the session exited (%s) %s", p.Status.Phase, p.Status.Reason)
 			}
+			// The init container runs the session's own image, so an image that
+			// can't be pulled or started shows up there first.
+			for _, cs := range p.Status.InitContainerStatuses {
+				if st := cannotStart(cs); st.State != "" {
+					return st
+				}
+				if t := cs.State.Terminated; t != nil && t.ExitCode != 0 {
+					return failed("SessionExited", "setting up the session failed (%s, exit code %d) %s", t.Reason, t.ExitCode, t.Message)
+				}
+			}
 			for _, cs := range p.Status.ContainerStatuses {
-				if w := cs.State.Waiting; w != nil {
-					switch w.Reason {
-					case "ErrImagePull", "ImagePullBackOff", "InvalidImageName", "CreateContainerConfigError", "CreateContainerError":
-						return failed(w.Reason, "%s", w.Message)
-					}
+				if st := cannotStart(cs); st.State != "" {
+					return st
 				}
 				if t := cs.State.Terminated; t != nil {
 					return failed("SessionExited", "the session exited: %s %s", t.Reason, t.Message)
@@ -1145,6 +1199,18 @@ func (b *Backend) waitReady(ctx context.Context, ns, name string) api.WorkOrderS
 		}
 	}
 	return failed("StartTimeout", "the session didn't become ready within %s", timeout)
+}
+
+// cannotStart is a failed status when a container waits for something that
+// won't come (its image, its configuration), or zero.
+func cannotStart(cs corev1.ContainerStatus) api.WorkOrderStatus {
+	if w := cs.State.Waiting; w != nil {
+		switch w.Reason {
+		case "ErrImagePull", "ImagePullBackOff", "InvalidImageName", "CreateContainerConfigError", "CreateContainerError":
+			return failed(w.Reason, "%s", w.Message)
+		}
+	}
+	return api.WorkOrderStatus{}
 }
 
 // retryForbidden retries briefly while a just-created RoleBinding takes effect.
@@ -1251,6 +1317,19 @@ func (b *Backend) Reap(ctx context.Context) ([]api.EndedSession, error) {
 		}
 	}
 	return out, nil
+}
+
+// discard removes a session that failed to start: its order has ended, so its
+// pod must not go on counting against the person's quota. When the agent
+// itself is stopping, the failure may never reach the hub, so the pod stays
+// for Reap, which reports how the session ended.
+func (b *Backend) discard(ctx context.Context, ns, route string) {
+	if ctx.Err() != nil {
+		return
+	}
+	if err := b.remove(ctx, ns, route); err != nil && b.Log != nil {
+		b.Log.Warn("couldn't remove a session that failed to start; it stays until it's reaped", "namespace", ns, "route", route, "err", err)
+	}
 }
 
 // remove deletes a session's pod and Service in ns.

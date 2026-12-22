@@ -1,6 +1,8 @@
 # ADR-0004: Identity-mapping provider interface and default
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-22) as built: `static` and `allocate`. The
+  `ldap` and `accountAPI` providers below are dropped: "We don't [need] LDAP
+  account mapping or anything like that."
 - **Date:** 2026-11-16
 - **Related:** docs/identity-mapping.md, threat model T-6, ADR-0005
 
@@ -54,7 +56,7 @@ This ADR covers:
 | `static` (YAML in a ConfigMap or Secret, kind `StaticIdentityMap`) | No infrastructure; easy to review; versioned | Manual; doesn't scale beyond tens of users |
 | `ldap` (SSSD-compatible attributes) | Matches how HPC centers already store POSIX identity | Needs a site rule to get from pool identity to directory entry. TODO(verify) which attribute (if any) holds an ACCESS username at a given HPC center. |
 | `accountAPI` | Sites with an account portal integrate directly | Request/response schema to design and version |
-| `allocate` (added with ADR-0017; implemented) | No map to edit: a stable uid per person from a site-set range, stored at the site | Only for sites without real POSIX accounts for their users; uids mean nothing outside the site; no supplementary groups. [identity-mapping §4.5](https://github.com/Gin-G/public-pool/blob/main/docs/identity-mapping.md) |
+| `allocate` (added with ADR-0017; implemented) | No map to edit: a stable uid per person from a site-set range, stored at the site | Only for sites without real POSIX accounts for their users; uids mean nothing outside the site; no supplementary groups. [identity-mapping §4.5](../identity-mapping.md) |
 
 ### Name consistency in containers
 

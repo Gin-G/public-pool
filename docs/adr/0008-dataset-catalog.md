@@ -1,6 +1,6 @@
 # ADR-0008: Dataset catalog: per-site YAML vs. CKAN/STAC integration
 
-- **Status:** Proposed
+- **Status:** Withdrawn (2026-12-21): the project lead dropped the dataset design (ADR-0036 §4). Nothing in it was built.
 - **Date:** 2026-11-16
 - **Related:** docs/datasets.md, docs/identity-mapping.md §5, docs/preflight.md, threat model T-2, T-8
 

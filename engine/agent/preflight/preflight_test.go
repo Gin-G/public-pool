@@ -23,7 +23,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
-	"github.com/Gin-G/public-pool-src/engine/config"
+	"github.com/Gin-G/public-pool/engine/config"
 )
 
 func fakeEnv(gitVersion string, objs ...runtime.Object) (*Env, *fake.Clientset) {
@@ -102,7 +102,7 @@ func TestRBAC(t *testing.T) {
 		return true, ssar, nil
 	})
 	got := run(t, checkRBAC(EnginePermissions), env)
-	if got.Reason != "InsufficientPermissions" || !strings.Contains(got.Message, "create networkpolicies.networking.k8s.io in namespace rp-s-preflight-") {
+	if got.Reason != "InsufficientPermissions" || !strings.Contains(got.Message, "create networkpolicies.networking.k8s.io in namespace pp-s-preflight-") {
 		t.Fatalf("session permissions must be checked in a session-pattern namespace: %+v", got)
 	}
 	if strings.Contains(got.Message, "workorders") {
@@ -119,26 +119,26 @@ func TestRBACLeastPrivilege(t *testing.T) {
 		})
 		kube.PrependReactor("create", "selfsubjectreviews", func(k8stesting.Action) (bool, runtime.Object, error) {
 			r := &authnv1.SelfSubjectReview{}
-			r.Status.UserInfo.Username = "system:serviceaccount:public-pool:rp-agent"
+			r.Status.UserInfo.Username = "system:serviceaccount:public-pool:pp-agent"
 			return true, r, nil
 		})
 	}
 	// An admin-like identity with a session role configured has too much.
 	env, kube := fakeEnv("v1.37.0")
-	env.SessionClusterRole = "rp-session"
+	env.SessionClusterRole = "pp-session"
 	allowAll(kube, func(*authzv1.ResourceAttributes) bool { return false })
 	if got := run(t, checkRBAC(EnginePermissions), env); got.Reason != "ExcessivePermissions" || !strings.Contains(got.Message, "kube-system") {
 		t.Fatalf("got %+v", got)
 	}
 	if rbs, _ := kube.RbacV1().RoleBindings(env.scratch.namespace).List(context.Background(), metav1.ListOptions{}); len(rbs.Items) != 1 ||
-		rbs.Items[0].RoleRef.Name != "rp-session" || rbs.Items[0].Subjects[0].Kind != "ServiceAccount" || rbs.Items[0].Subjects[0].Name != "rp-agent" {
+		rbs.Items[0].RoleRef.Name != "pp-session" || rbs.Items[0].Subjects[0].Kind != "ServiceAccount" || rbs.Items[0].Subjects[0].Name != "pp-agent" {
 		t.Errorf("session role not bound in scratch namespace: %+v", rbs)
 	}
 	// Only session-namespace pod rights: least privilege passes.
 	env, kube = fakeEnv("v1.37.0")
-	env.SessionClusterRole = "rp-session"
+	env.SessionClusterRole = "pp-session"
 	allowAll(kube, func(ra *authzv1.ResourceAttributes) bool {
-		return !strings.HasPrefix(ra.Namespace, "rp-s-") && ra.Resource != "namespaces" && ra.Namespace != "public-pool" &&
+		return !strings.HasPrefix(ra.Namespace, "pp-s-") && ra.Resource != "namespaces" && ra.Namespace != "public-pool" &&
 			ra.Resource != "rolebindings" && !(ra.Resource == "clusterroles" && ra.Verb == "bind") && ra.Resource != "storageclasses" &&
 			ra.Resource != "ingressclasses" && ra.Resource != "customresourcedefinitions"
 	})

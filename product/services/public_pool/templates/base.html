@@ -26,6 +26,7 @@
   <div class="wrap">
     {% if user.operator %}<a href="/">Operator console</a>{% endif %}
     <a href="/app/" aria-current="page">Launch</a>
+    <a href="/settings">Settings</a>
     {% if user.operator or user.admin_sites %}<a href="/my">My sites</a>
     <a href="/join">Enter a code</a>{% endif %}
   </div>
@@ -45,12 +46,13 @@
   <div class="wrap">
     <div>
       <p class="foot-name">{{ hub_name }}</p>
-      <p>A Public Pool hub: sites share compute and data with researchers across the pool.</p>
+      <p>A Public Pool hub: people sign in once and run sessions on the clusters its sites share.</p>
     </div>
     {% if user %}
     <ul>
       {% if user.operator %}<li><a href="/">Operator console</a></li>{% endif %}
       <li><a href="/app/">Launch</a></li>
+      <li><a href="/settings">Settings</a></li>
       {% if user.operator or user.admin_sites %}<li><a href="/my">My sites</a></li>
       <li><a href="/join">Enter a code</a></li>{% endif %}
     </ul>

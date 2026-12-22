@@ -28,7 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/Gin-G/public-pool-src/engine/config"
+	"github.com/Gin-G/public-pool/engine/config"
 )
 
 // AlwaysDenied are never reachable from sessions through the internet rule.

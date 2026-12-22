@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Gin-G/public-pool-src/engine/hub/mail"
-	"github.com/Gin-G/public-pool-src/engine/hub/maintenance"
+	"github.com/Gin-G/public-pool/engine/hub/mail"
+	"github.com/Gin-G/public-pool/engine/hub/maintenance"
 )
 
 // Maintenance windows, cordon, drain, remove and delete (ADR-0024). Site

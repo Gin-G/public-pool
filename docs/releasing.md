@@ -12,8 +12,7 @@ and may push packages; it:
 3. **signs** each image by digest with cosign, keyless: the signature is tied
    to this workflow at this tag (GitHub's OIDC identity) and logged in
    Sigstore's public transparency log;
-4. packages the chart (from the install repository, submodule `install/`,
-   at the commit the tag pins) as version `X.Y.Z` (appVersion `X.Y.Z`), with those
+4. packages the chart (`charts/public-pool`) as version `X.Y.Z` (appVersion `X.Y.Z`), with those
    exact images pinned **by digest** in its default values, pushes it to
    ghcr.io as `oci://ghcr.io/<owner>/public-pool`, and signs it;
 5. verifies every signature it made.
@@ -47,7 +46,7 @@ release, tag the next patch version.
 ## Install a release
 
 ```bash
-helm install rp oci://ghcr.io/gin-g/public-pool --version 0.2.0 \
+helm install pp oci://ghcr.io/gin-g/public-pool --version 0.2.0 \
   -n public-pool --create-namespace -f my-values.yaml
 ```
 
@@ -57,7 +56,7 @@ Check the chart and its images before installing. The identity is this
 repository's release workflow at the release's tag:
 
 ```bash
-ID=https://github.com/Gin-G/public-pool-src/.github/workflows/release.yaml@refs/tags/v0.2.0
+ID=https://github.com/Gin-G/public-pool/.github/workflows/release.yaml@refs/tags/v0.2.0
 ISSUER=https://token.actions.githubusercontent.com
 cosign verify ghcr.io/gin-g/public-pool@<chart digest> \
   --certificate-identity "$ID" --certificate-oidc-issuer "$ISSUER"
@@ -77,7 +76,7 @@ be sure you install what you verified.
 The cluster pulls the images from the same registry, so private packages also
 need a pull Secret in `global.imagePullSecrets`. Your values file holds only
 your own configuration
-([`examples/hub-own-config.yaml`](https://github.com/Gin-G/public-pool/blob/main/charts/public-pool/examples/hub-own-config.yaml)
+([`examples/hub-own-config.yaml`](../charts/public-pool/examples/hub-own-config.yaml)
 for a hub). To run images you built yourself on top of a released chart, set
 `images.<component>.repository`, `tag`, **and** `digest: ""`.
 
@@ -89,6 +88,9 @@ are no registry secrets. Repository settings:
 - **Environment `release`**: Settings → Environments: add **required
   reviewers** and restrict it to tags `v*`, so only an approved release run
   pushes a release.
+- **Package access**: packages first pushed by another repository
+  (public-pool-src, ADR-0040) refuse this one's workflows. For each: Package
+  settings → Manage Actions access → add this repository, role Write.
 - **Packages**: after the first push, make `public-pool`,
   `public-pool-hub`, `public-pool-agent`, `public-pool-services` and
   `public-pool-desktop` public

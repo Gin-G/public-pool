@@ -3,11 +3,11 @@
 
 // Package storetest gives tests a freshly migrated database.
 //
-// Tests that need Postgres are skipped unless RP_TEST_DATABASE_URL is set, e.g.
+// Tests that need Postgres are skipped unless PP_TEST_DATABASE_URL is set, e.g.
 //
-//	docker run -d --name rp-test-pg -e POSTGRES_PASSWORD=test -e POSTGRES_DB=rp \
+//	docker run -d --name pp-test-pg -e POSTGRES_PASSWORD=test -e POSTGRES_DB=pp \
 //	  -p 127.0.0.1:55433:5432 docker.io/library/postgres:18.6
-//	RP_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55433/rp go test ./engine/hub/...
+//	PP_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55433/pp go test ./engine/hub/...
 //
 // The database is wiped: never point it at anything real.
 package storetest
@@ -18,14 +18,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Gin-G/public-pool-src/engine/hub/store"
+	"github.com/Gin-G/public-pool/engine/hub/store"
 )
 
 func New(t *testing.T) *store.Store {
 	t.Helper()
-	uri := os.Getenv("RP_TEST_DATABASE_URL")
+	uri := os.Getenv("PP_TEST_DATABASE_URL")
 	if uri == "" {
-		t.Skip("RP_TEST_DATABASE_URL not set; skipping Postgres test")
+		t.Skip("PP_TEST_DATABASE_URL not set; skipping Postgres test")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

@@ -9,11 +9,15 @@
 //   - A site's admins manage who may use their site. When a site admin removes
 //     someone, operators can't add them back until a site admin does (the
 //     site's veto).
-//   - Launching at a site takes being a site admin or site user there, or a
-//     pool operator: operators may launch at every active site by default,
-//     unless that site's admin removed them (the veto applies to them too).
+//   - Site users launch only the templates, at the sizes, that the site's
+//     admins approved them for (ADR-0037, approvals.go). Operators can make
+//     someone a site user but can't approve for them.
+//   - Site admins launch anything at their site. So may pool operators, at
+//     every active site, unless that site's admin removed them (the veto
+//     applies to them too).
 //   - Suspending someone ends their console sessions and their running
-//     sessions at once. Revoking site access ends their sessions there.
+//     sessions at once. Revoking site access ends their sessions there;
+//     narrowing their approvals ends the ones no longer covered.
 //
 // Every change is audited. Access can be given to an email address before
 // its owner has ever signed in; it is claimed at sign-in with a verified email.
@@ -23,6 +27,7 @@ package access
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -30,7 +35,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/Gin-G/public-pool-src/engine/hub/store"
+	"github.com/Gin-G/public-pool/engine/hub/store"
 )
 
 // Site roles.
@@ -52,6 +57,9 @@ var ErrNotFound = errors.New("not found")
 // Stopper ends a person's live sessions (every site if site is "").
 type Stopper interface {
 	StopAll(ctx context.Context, actor, owner, site, reason string) (int, error)
+	// StopUnapproved ends owner's sessions at site whose template and size
+	// allowed refuses.
+	StopUnapproved(ctx context.Context, actor, owner, site, reason string, allowed func(template, size string) bool) (int, error)
 }
 
 type Service struct {
@@ -78,9 +86,13 @@ type Roles struct {
 	// OperatorSites: for operators, every active site whose admins haven't
 	// removed them (launching there by default).
 	OperatorSites []string
+	// Approvals: what they were approved for as a site user, by site. Use
+	// Approved or MayLaunch, which know about admins and operators.
+	Approvals map[string][]Approval
 }
 
-// LaunchSites are the active sites where this person may launch sessions.
+// LaunchSites are the active sites this person has access to. What they may
+// launch there is MayLaunch's to say.
 func (r Roles) LaunchSites() []string {
 	if r.Suspended {
 		return []string{}
@@ -114,8 +126,12 @@ func contains(list []string, s string) bool {
 
 // Roles reads one person's roles.
 func (s *Service) Roles(ctx context.Context, sub string) (Roles, error) {
+	return roles(ctx, s.Store.Pool, sub)
+}
+
+func roles(ctx context.Context, q store.Querier, sub string) (Roles, error) {
 	var r Roles
-	err := s.Store.Pool.QueryRow(ctx, `SELECT
+	err := q.QueryRow(ctx, `SELECT
 		EXISTS (SELECT 1 FROM engine.operators WHERE sub = $1),
 		EXISTS (SELECT 1 FROM engine.members WHERE sub = $1),
 		EXISTS (SELECT 1 FROM engine.people WHERE sub = $1 AND suspended_at IS NOT NULL),
@@ -128,10 +144,15 @@ func (s *Service) Roles(ctx context.Context, sub string) (Roles, error) {
 			WHERE t.state = 'active' AND EXISTS (SELECT 1 FROM engine.operators WHERE sub = $1)
 			  AND NOT EXISTS (SELECT 1 FROM engine.site_denials d WHERE d.site_name = t.name AND d.sub = $1)), '{}')`, sub).
 		Scan(&r.Operator, &r.Member, &r.Suspended, &r.AdminSites, &r.UserSites, &r.OperatorSites)
+	if err != nil {
+		return r, err
+	}
+	r.Approvals, err = approvalsBy(ctx, q, "site_name", "sub", sub)
 	return r, err
 }
 
-// MayLaunchAt: a site admin or site user there, not suspended, site active.
+// MayLaunchAt: has access to the site (admin, user or operator there, not
+// suspended, site active). Launching also takes Roles.MayLaunch.
 func (s *Service) MayLaunchAt(ctx context.Context, sub, site string) (bool, error) {
 	r, err := s.Roles(ctx, sub)
 	if err != nil {
@@ -295,7 +316,7 @@ func (s *Service) AddMember(ctx context.Context, actor, who string) (AddResult, 
 		}
 		res.Sub, res.Email = sub, email
 		if sub == "" {
-			return s.addPending(ctx, tx, actor, email, "", "member", &res)
+			return s.addPending(ctx, tx, actor, email, "", "member", nil)
 		}
 		tag, err := tx.Exec(ctx, "INSERT INTO engine.members (sub, added_at, added_by) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", sub, s.now(), actor)
 		if err != nil {
@@ -310,25 +331,35 @@ func (s *Service) AddMember(ctx context.Context, actor, who string) (AddResult, 
 	return res, err
 }
 
-func (s *Service) addPending(ctx context.Context, tx pgx.Tx, actor, email, site, role string, res *AddResult) error {
+// addPending keeps access for an email's first sign-in. approvals replaces
+// what was waiting; nil leaves it.
+func (s *Service) addPending(ctx context.Context, tx pgx.Tx, actor, email, site, role string, approvals []Approval) error {
 	var siteArg any
 	if site != "" {
 		siteArg = site
 	}
 	now := s.now()
+	var set any // NULL: leave as is
+	if approvals != nil {
+		b, err := json.Marshal(approvals)
+		if err != nil {
+			return err
+		}
+		set = string(b)
+	}
 	// Refresh the expiry if it's already there.
-	tag, err := tx.Exec(ctx, `UPDATE engine.pending_access SET expires_at = $4, added_by = $5, added_at = $6
-		WHERE lower(email) = lower($1) AND coalesce(site_name, '') = $2 AND role = $3`, email, site, role, now.Add(PendingTTL), actor, now)
+	tag, err := tx.Exec(ctx, `UPDATE engine.pending_access SET expires_at = $4, added_by = $5, added_at = $6, approvals = coalesce($7::jsonb, approvals)
+		WHERE lower(email) = lower($1) AND coalesce(site_name, '') = $2 AND role = $3`, email, site, role, now.Add(PendingTTL), actor, now, set)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
-		if _, err := tx.Exec(ctx, `INSERT INTO engine.pending_access (email, site_name, role, added_at, added_by, expires_at)
-			VALUES ($1, $2, $3, $4, $5, $6)`, email, siteArg, role, now, actor, now.Add(PendingTTL)); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO engine.pending_access (email, site_name, role, added_at, added_by, expires_at, approvals)
+			VALUES ($1, $2, $3, $4, $5, $6, coalesce($7::jsonb, '[]'))`, email, siteArg, role, now, actor, now.Add(PendingTTL), set); err != nil {
 			return err
 		}
 	}
-	return store.Audit(ctx, tx, actor, "access.pending-add", site, false, map[string]any{"email": email, "role": role})
+	return store.Audit(ctx, tx, actor, "access.pending-add", site, false, map[string]any{"email": email, "role": role, "approvals": Summary(approvals)})
 }
 
 // SetOperator promotes or demotes. The last operator can't be demoted.
@@ -467,20 +498,21 @@ func (s *Service) stop(ctx context.Context, actor, sub, site, reason string) err
 type Pending struct {
 	ID, Email, Site, Role, AddedBy string
 	AddedAt, ExpiresAt             time.Time
+	Approvals                      []Approval
 }
 
 // ListPending returns unexpired pending access (one site, or all if site is "").
 func (s *Service) ListPending(ctx context.Context, site string) ([]Pending, error) {
 	rows, err := s.Store.Pool.Query(ctx, `SELECT id, email, coalesce(site_name, ''), role,
 		coalesce((SELECT coalesce(nullif(w.email, ''), nullif(w.name, '')) FROM engine.people w WHERE w.sub = added_by), added_by),
-		added_at, expires_at FROM engine.pending_access
+		added_at, expires_at, approvals FROM engine.pending_access
 		WHERE expires_at > $1 AND ($2 = '' OR site_name = $2) ORDER BY added_at`, s.now(), site)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Pending, error) {
 		var p Pending
-		return p, r.Scan(&p.ID, &p.Email, &p.Site, &p.Role, &p.AddedBy, &p.AddedAt, &p.ExpiresAt)
+		return p, r.Scan(&p.ID, &p.Email, &p.Site, &p.Role, &p.AddedBy, &p.AddedAt, &p.ExpiresAt, &p.Approvals)
 	})
 }
 
@@ -514,14 +546,17 @@ func (s *Service) Claim(ctx context.Context, sub, email string, verified bool) e
 	}
 	return s.Store.InTx(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `DELETE FROM engine.pending_access WHERE lower(email) = lower($1) AND expires_at > $2
-			RETURNING coalesce(site_name, ''), role, added_by`, email, s.now())
+			RETURNING coalesce(site_name, ''), role, added_by, approvals`, email, s.now())
 		if err != nil {
 			return err
 		}
-		type grant struct{ site, role, by string }
+		type grant struct {
+			site, role, by string
+			approvals      []Approval
+		}
 		gs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (grant, error) {
 			var g grant
-			return g, r.Scan(&g.site, &g.role, &g.by)
+			return g, r.Scan(&g.site, &g.role, &g.by, &g.approvals)
 		})
 		if err != nil {
 			return err
@@ -538,7 +573,10 @@ func (s *Service) Claim(ctx context.Context, sub, email string, verified bool) e
 				q = "INSERT INTO engine.site_contacts (site_name, sub, added_at, added_by) SELECT $1, $2, $3, $4 WHERE EXISTS (SELECT 1 FROM engine.sites WHERE name = $1 AND state = 'active') ON CONFLICT DO NOTHING"
 			}
 			if q != "" {
-				_, err = tx.Exec(ctx, q, g.site, sub, now, g.by)
+				var n int64
+				if n, err = rowsAffected(tx.Exec(ctx, q, g.site, sub, now, g.by)); err == nil && n > 0 && g.role == RoleUser {
+					_, err = addApprovals(ctx, tx, g.site, sub, g.by, now, g.approvals)
+				}
 			}
 			if err != nil {
 				return err
@@ -558,6 +596,7 @@ type SiteMember struct {
 	Sub, Email, Name, Role, AddedBy string
 	AddedAt                         time.Time
 	Suspended                       bool
+	Approvals                       []Approval // site users: what they may launch
 }
 
 func (m SiteMember) Display() string {
@@ -584,10 +623,20 @@ func (s *Service) SiteMembers(ctx context.Context, site string) ([]SiteMember, e
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (SiteMember, error) {
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (SiteMember, error) {
 		var m SiteMember
 		return m, r.Scan(&m.Sub, &m.Email, &m.Name, &m.Role, &m.AddedBy, &m.AddedAt, &m.Suspended)
 	})
+	if err != nil {
+		return nil, err
+	}
+	by, err := approvalsBy(ctx, s.Store.Pool, "sub", "site_name", site)
+	for i := range out {
+		if out[i].Role == RoleUser {
+			out[i].Approvals = by[out[i].Sub]
+		}
+	}
+	return out, err
 }
 
 // Denial is someone a site admin removed (operators can't add them back).
@@ -628,7 +677,10 @@ func activeSite(ctx context.Context, q store.Querier, site string) error {
 // Grant gives someone a role at a site. actorRoles must allow managing the
 // site. An operator who isn't a site admin there can't re-add someone a site
 // admin removed; a site admin adding them lifts that.
-func (s *Service) Grant(ctx context.Context, actor string, actorRoles Roles, site, who, role string) (AddResult, error) {
+//
+// approvals adds to what they may launch as a site user (ADR-0037); only the
+// site's admins may give any. Without, a new site user may only ask.
+func (s *Service) Grant(ctx context.Context, actor string, actorRoles Roles, site, who, role string, approvals ...Approval) (AddResult, error) {
 	var res AddResult
 	if role != RoleUser && role != RoleAdmin {
 		return res, ValidationError{"Role must be site user or site admin."}
@@ -637,7 +689,17 @@ func (s *Service) Grant(ctx context.Context, actor string, actorRoles Roles, sit
 		return res, ErrNotFound
 	}
 	asAdmin := actorRoles.IsAdmin(site)
-	err := s.Store.InTx(ctx, func(tx pgx.Tx) error {
+	if role == RoleAdmin {
+		approvals = nil // admins launch anything
+	}
+	if len(approvals) > 0 && !asAdmin {
+		return res, errOnlyAdmins(site)
+	}
+	approvals, err := normalize(approvals)
+	if err != nil {
+		return res, err
+	}
+	err = s.Store.InTx(ctx, func(tx pgx.Tx) error {
 		if err := activeSite(ctx, tx, site); err != nil {
 			return err
 		}
@@ -647,7 +709,7 @@ func (s *Service) Grant(ctx context.Context, actor string, actorRoles Roles, sit
 		}
 		res.Sub, res.Email = sub, email
 		if sub == "" {
-			return s.addPending(ctx, tx, actor, email, site, role, &res)
+			return s.addPending(ctx, tx, actor, email, site, role, pendingApprovals(asAdmin, approvals))
 		}
 		var denied, suspended bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM engine.site_denials WHERE site_name = $1 AND sub = $2),
@@ -675,23 +737,31 @@ func (s *Service) Grant(ctx context.Context, actor string, actorRoles Roles, sit
 		if err != nil {
 			return err
 		}
-		res.Already = tag.RowsAffected() == 0
-		if _, err := tx.Exec(ctx, `UPDATE engine.access_requests SET state = 'approved', decided_at = $3, decided_by = $4, decision_note = 'granted directly'
-			WHERE site_name = $1 AND sub = $2 AND state = 'pending'`, site, sub, now, actor); err != nil {
+		added, err := addApprovals(ctx, tx, site, sub, actor, now, approvals)
+		if err != nil {
+			return err
+		}
+		res.Already = tag.RowsAffected() == 0 && !added
+		if err := s.settleRequests(ctx, tx, actor, site, sub); err != nil {
 			return err
 		}
 		if res.Already {
 			return nil
 		}
-		return store.Audit(ctx, tx, actor, "access.grant", site, false, map[string]any{"sub": sub, "role": role})
+		detail := map[string]any{"sub": sub, "role": role}
+		if role == RoleUser {
+			detail["approvals"] = Summary(approvals)
+		}
+		return store.Audit(ctx, tx, actor, "access.grant", site, false, detail)
 	})
 	return res, err
 }
 
 // Revoke takes a role at a site away: RoleAdmin makes a site admin a plain
-// site user; RoleUser removes them from the site. A site admin removing someone records a denial
-// (the veto). The last site admin can only be removed by an operator. If the
-// person can no longer launch there, their sessions there are stopped.
+// site user (with the approvals they had as one, if any); RoleUser removes
+// them from the site. A site admin removing someone records a denial (the
+// veto). The last site admin can only be removed by an operator. Sessions
+// they have there and may no longer launch are stopped.
 func (s *Service) Revoke(ctx context.Context, actor string, actorRoles Roles, site, sub, role string) error {
 	if role != RoleUser && role != RoleAdmin {
 		return ValidationError{"Role must be site user or site admin."}
@@ -761,18 +831,32 @@ func (s *Service) Revoke(ctx context.Context, actor string, actorRoles Roles, si
 	if err != nil {
 		return err
 	}
-	may, err := s.MayLaunchAt(ctx, sub, site)
-	if err != nil || may {
-		return err
+	return s.stopUnapproved(ctx, actor, sub, site)
+}
+
+// pendingApprovals: an admin's choice replaces what waits for that email; an
+// operator's (who can't approve) leaves it.
+func pendingApprovals(asAdmin bool, list []Approval) []Approval {
+	if !asAdmin {
+		return nil
 	}
-	return s.stop(ctx, actor, sub, site, "access to "+site+" removed")
+	return list
+}
+
+func rowsAffected(tag interface{ RowsAffected() int64 }, err error) (int64, error) {
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 
 // --- access requests ------------------------------------------------------------
 
-// Request is someone asking to use a site.
+// Request is someone asking to launch a template at a size at a site.
+// Requests from before ADR-0037 name neither.
 type Request struct {
 	ID, Site, Sub, Email, Name, Note, State, DecidedBy, DecisionNote string
+	Template, Size                                                   string
 	RequestedAt                                                      time.Time
 	DecidedAt                                                        *time.Time
 }
@@ -781,8 +865,12 @@ func (r Request) Display() string {
 	return Person{Sub: r.Sub, Email: r.Email, Name: r.Name}.Display()
 }
 
-// RequestAccess asks a site's admins (and operators) for access.
-func (s *Service) RequestAccess(ctx context.Context, sub, site, note string) (Request, error) {
+// RequestAccess asks a site's admins for one template at one size. The
+// caller checks the site offers it.
+func (s *Service) RequestAccess(ctx context.Context, sub, site, template, size, note string) (Request, error) {
+	if !approvalName.MatchString(template) || !approvalName.MatchString(size) {
+		return Request{}, ValidationError{"Choose an app and a size."}
+	}
 	note = strings.TrimSpace(note)
 	if len(note) > 500 {
 		return Request{}, ValidationError{"Keep the note under 500 characters."}
@@ -795,25 +883,25 @@ func (s *Service) RequestAccess(ctx context.Context, sub, site, note string) (Re
 			}
 			return err
 		}
-		r, err := s.Roles(ctx, sub)
+		r, err := roles(ctx, tx, sub)
 		if err != nil {
 			return err
 		}
 		if r.Suspended {
 			return ValidationError{"Your account is suspended."}
 		}
-		if contains(r.LaunchSites(), site) {
-			return ValidationError{"You already have access to " + site + "."}
+		if r.MayLaunch(site, template, size) {
+			return ValidationError{"You may already launch that at " + site + "."}
 		}
-		err = tx.QueryRow(ctx, `INSERT INTO engine.access_requests (site_name, sub, note, state, requested_at)
-			VALUES ($1, $2, $3, 'pending', $4) ON CONFLICT (site_name, sub) WHERE state = 'pending' DO NOTHING RETURNING id`, site, sub, note, s.now()).Scan(&id)
+		err = tx.QueryRow(ctx, `INSERT INTO engine.access_requests (site_name, sub, template, size, note, state, requested_at)
+			VALUES ($1, $2, $3, $4, $5, 'pending', $6) ON CONFLICT (site_name, sub, template, size) WHERE state = 'pending' DO NOTHING RETURNING id`, site, sub, template, size, note, s.now()).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ValidationError{"You've already asked for access to " + site + "; a site admin will decide."}
+			return ValidationError{"You've already asked for that at " + site + "; a site admin will decide."}
 		}
 		if err != nil {
 			return err
 		}
-		return store.Audit(ctx, tx, sub, "access.request", site, false, map[string]any{"request": id})
+		return store.Audit(ctx, tx, sub, "access.request", site, false, map[string]any{"request": id, "template": template, "size": size})
 	})
 	if err != nil {
 		return Request{}, err
@@ -823,11 +911,11 @@ func (s *Service) RequestAccess(ctx context.Context, sub, site, note string) (Re
 
 const requestCols = `r.id, r.site_name, r.sub, coalesce(p.email, ''), coalesce(p.name, ''), r.note, r.state,
 	coalesce((SELECT coalesce(nullif(w.email, ''), nullif(w.name, '')) FROM engine.people w WHERE w.sub = r.decided_by), r.decided_by, ''),
-	r.decision_note, r.requested_at, r.decided_at`
+	r.decision_note, r.requested_at, r.decided_at, r.template, r.size`
 
 func scanRequest(r pgx.Row) (Request, error) {
 	var q Request
-	err := r.Scan(&q.ID, &q.Site, &q.Sub, &q.Email, &q.Name, &q.Note, &q.State, &q.DecidedBy, &q.DecisionNote, &q.RequestedAt, &q.DecidedAt)
+	err := r.Scan(&q.ID, &q.Site, &q.Sub, &q.Email, &q.Name, &q.Note, &q.State, &q.DecidedBy, &q.DecisionNote, &q.RequestedAt, &q.DecidedAt, &q.Template, &q.Size)
 	return q, err
 }
 
@@ -865,7 +953,9 @@ func (s *Service) ListRequests(ctx context.Context, f RequestFilter) ([]Request,
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Request, error) { return scanRequest(r) })
 }
 
-// DecideRequest approves (granting site user) or declines a pending request.
+// DecideRequest approves or declines a pending request. Approving gives
+// exactly what was asked, so only the site's admins can; operators may
+// decline.
 func (s *Service) DecideRequest(ctx context.Context, actor string, actorRoles Roles, id string, approve bool, note string) (Request, error) {
 	q, err := s.GetRequest(ctx, id)
 	if err != nil {
@@ -878,7 +968,11 @@ func (s *Service) DecideRequest(ctx context.Context, actor string, actorRoles Ro
 		return q, ValidationError{"That request was already decided."}
 	}
 	if approve {
-		if _, err := s.Grant(ctx, actor, actorRoles, q.Site, q.Sub, RoleUser); err != nil {
+		var want []Approval
+		if q.Template != "" {
+			want = []Approval{{q.Template, q.Size}}
+		}
+		if _, err := s.Grant(ctx, actor, actorRoles, q.Site, q.Sub, RoleUser, want...); err != nil {
 			return q, err
 		}
 		// Grant marked it approved ("granted directly"); record the note.
@@ -903,15 +997,6 @@ func (s *Service) DecideRequest(ctx context.Context, actor string, actorRoles Ro
 		return q, err
 	}
 	return s.GetRequest(ctx, id)
-}
-
-// ActiveSites lists active site names (for "ask for access").
-func (s *Service) ActiveSites(ctx context.Context) ([]string, error) {
-	rows, err := s.Store.Pool.Query(ctx, "SELECT name FROM engine.sites WHERE state = 'active' ORDER BY name")
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 func isBadUUID(err error) bool {

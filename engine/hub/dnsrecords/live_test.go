@@ -15,19 +15,19 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/tools/clientcmd"
 
-	"github.com/Gin-G/public-pool-src/engine/config"
-	"github.com/Gin-G/public-pool-src/engine/hub/tunnel"
+	"github.com/Gin-G/public-pool/engine/config"
+	"github.com/Gin-G/public-pool/engine/hub/tunnel"
 )
 
 // TestLiveFence runs the real reconciler, as the hub's ServiceAccount, against
 // an API server with the chart's DNSEndpoint CRD stand-in and admission
 // policy (deploy/k3s-local/dns-fence.sh): everything the hub writes must be
-// admitted. Skipped unless RP_DNS_KUBECONFIG (a hub token) and
-// RP_DNS_VALUES (the rendered hub.yaml) are set.
+// admitted. Skipped unless PP_DNS_KUBECONFIG (a hub token) and
+// PP_DNS_VALUES (the rendered hub.yaml) are set.
 func TestLiveFence(t *testing.T) {
-	kc, vals := os.Getenv("RP_DNS_KUBECONFIG"), os.Getenv("RP_DNS_VALUES")
+	kc, vals := os.Getenv("PP_DNS_KUBECONFIG"), os.Getenv("PP_DNS_VALUES")
 	if kc == "" || vals == "" {
-		t.Skip("RP_DNS_KUBECONFIG and RP_DNS_VALUES not set")
+		t.Skip("PP_DNS_KUBECONFIG and PP_DNS_VALUES not set")
 	}
 	v, err := config.Load(vals)
 	if err != nil {
@@ -64,7 +64,7 @@ func TestLiveFence(t *testing.T) {
 	if err != nil || len(list.Items) != 2 {
 		t.Fatalf("list: %v %v", list, err)
 	}
-	if os.Getenv("RP_DNS_KEEP") == "" {
+	if os.Getenv("PP_DNS_KEEP") == "" {
 		sites = nil
 		if _, err := r.Sync(ctx); err != nil {
 			t.Fatalf("delete: %v", err)

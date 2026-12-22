@@ -8,7 +8,7 @@ import (
 	"net/netip"
 	"strings"
 
-	"github.com/Gin-G/public-pool-src/engine/netguard"
+	"github.com/Gin-G/public-pool/engine/netguard"
 )
 
 // checkSessionEgress (PF-SESSION-EGRESS, ADR-0023): every address this

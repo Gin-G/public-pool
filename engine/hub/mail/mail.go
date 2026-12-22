@@ -26,7 +26,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Gin-G/public-pool-src/engine/incluster"
+	"github.com/Gin-G/public-pool/engine/incluster"
 )
 
 // Message is one plain-text email to one recipient.

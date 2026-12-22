@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package checks registers the product's preflight checks on the engine's
-// registry (install/docs/preflight.md). Product may import engine; never the reverse.
+// registry (docs/preflight.md). Product may import engine; never the reverse.
 package checks
 
 import (
@@ -13,10 +13,10 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/Gin-G/public-pool-src/engine/agent/preflight"
-	"github.com/Gin-G/public-pool-src/product/config"
-	"github.com/Gin-G/public-pool-src/product/identity/allocate"
-	"github.com/Gin-G/public-pool-src/product/identity/static"
+	"github.com/Gin-G/public-pool/engine/agent/preflight"
+	"github.com/Gin-G/public-pool/product/config"
+	"github.com/Gin-G/public-pool/product/identity/allocate"
+	"github.com/Gin-G/public-pool/product/identity/static"
 )
 
 // Extensions adds the product's CRDs and permissions to the engine checks.
@@ -42,8 +42,6 @@ func Extensions(v config.Values) preflight.Extensions {
 	return preflight.Extensions{
 		CRDs: []preflight.CRD{
 			{Name: "sessions.public-pool.io", Version: "v1alpha1"},
-			{Name: "userenvironments.public-pool.io", Version: "v1alpha1"},
-			{Name: "datasetmounts.public-pool.io", Version: "v1alpha1"},
 		},
 		Permissions: append(idPerms,
 			preflight.Permission{Verb: "get", Group: "public-pool.io", Resource: "sessions", Namespace: preflight.SystemNamespace},
@@ -71,19 +69,19 @@ func checkAllocate(ctx context.Context, env *preflight.Env, im config.IdentityMa
 	cm, err := env.Kube.CoreV1().ConfigMaps(env.SystemNamespace).Get(ctx, cmName, metav1.GetOptions{})
 	switch {
 	case apierrors.IsNotFound(err):
-		return preflight.Pass("Loaded", "allocating uids %d-%d; none handed out yet (ConfigMap %s is created on the first launch); no preflight identity, so dataset checks will be skipped",
+		return preflight.Pass("Loaded", "allocating uids %d-%d; none handed out yet (ConfigMap %s is created on the first launch)",
 			o.UIDStart, o.UIDEnd, cmName)
 	case err != nil:
 		return preflight.Fail("ReadFailed", "%v", err)
 	}
-	return preflight.Pass("Loaded", "allocating uids %d-%d; %d people have one (ConfigMap %s); no preflight identity, so dataset checks will be skipped",
+	return preflight.Pass("Loaded", "allocating uids %d-%d; %d people have one (ConfigMap %s)",
 		o.UIDStart, o.UIDEnd, allocate.Count(cm), cmName)
 }
 
 // Register adds the product checks implemented so far.
 //
-// Not implemented yet: PF-SUPPLEMENTAL-GROUPS-POLICY, PF-DATASET-MOUNT/<id>,
-// PF-DATASET-OWNER/<id>, PF-HOME-MOUNT-ADMISSION, PF-INTERFACE/<name>.
+// Not implemented yet: PF-SUPPLEMENTAL-GROUPS-POLICY, PF-HOME-MOUNT-ADMISSION,
+// PF-INTERFACE/<name>.
 func Register(r *preflight.Registry, v config.Values) {
 	r.MustRegister(checkIdentityMap(v.PublicPool.IdentityMapping))
 }
@@ -122,8 +120,6 @@ func checkIdentityMap(im config.IdentityMapping) preflight.Check {
 			msg := fmt.Sprintf("map version %q: %d users, %d groups", m.Version, len(m.Users), len(m.Groups))
 			if id, ok := m.PreflightIdentity(); ok {
 				msg += fmt.Sprintf("; preflight identity uid %d", id.UID)
-			} else {
-				msg += "; no preflight identity, so dataset checks will be skipped"
 			}
 			return preflight.Pass("Loaded", "%s", msg)
 		},

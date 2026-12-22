@@ -19,11 +19,11 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${HERE}/../.." && pwd)"
 K3S="${REPO_ROOT}/deploy/k3s-local"
-CLUSTER=rp-e2e
+CLUSTER=pp-e2e
 KIND="${KIND:-kind}"
 DOMAIN=kind.localhost
 NS=public-pool
-REL=rp
+REL=pp
 PKI="${HERE}/.pki"
 CNPG_CHART_VERSION=0.29.2   # operator 1.30.2, as in k3s-local
 TRAEFIK_CHART="${REPO_ROOT}/charts/public-pool/charts/traefik-42.4.0.tgz"   # vendored dependency, pinned
@@ -94,7 +94,7 @@ if [[ ! -f "${PKI}/tls.crt" ]]; then
   openssl x509 -req -in "${PKI}/tls.csr" -CA "${PKI}/ca.crt" -CAkey "${PKI}/ca.key" -CAcreateserial -days 30 \
     -out "${PKI}/tls.crt" -extfile <(printf 'subjectAltName=%s\nextendedKeyUsage=serverAuth\n' "${san%,}") 2>/dev/null
 fi
-for ns in "${NS}" dex rp-dev-mail; do
+for ns in "${NS}" dex pp-dev-mail; do
   kubectl create namespace "${ns}" --dry-run=client -o yaml | apply
   kubectl -n "${ns}" create secret tls k3s-local-tls --cert="${PKI}/tls.crt" --key="${PKI}/tls.key" --dry-run=client -o yaml | apply
 done
@@ -123,20 +123,20 @@ fi
 secret="$(kubectl -n "${NS}" get secret hub-oidc -o jsonpath='{.data.client-secret}' | base64 -d)"
 kubectl -n dex create secret generic dex-hub-client --from-literal=client-secret="${secret}" --dry-run=client -o yaml | apply
 # OpenBao's unseal key (ADR-0023): 32 random bytes, made once, kept here.
-if ! kubectl -n "${NS}" get secret rp-openbao-unseal >/dev/null 2>&1; then
-  kubectl -n "${NS}" create secret generic rp-openbao-unseal --from-file=key=<(openssl rand 32) >/dev/null
+if ! kubectl -n "${NS}" get secret pp-openbao-unseal >/dev/null 2>&1; then
+  kubectl -n "${NS}" create secret generic pp-openbao-unseal --from-file=key=<(openssl rand 32) >/dev/null
 fi
 sed "s/k3s\.localhost/${DOMAIN}/g" "${K3S}/dex.yaml" | apply
 sed "s/k3s\.localhost/${DOMAIN}/g" "${K3S}/mail.yaml" | apply
 kubectl -n dex rollout status deploy/dex --timeout=180s >/dev/null
-kubectl -n rp-dev-mail rollout status deploy/mailpit --timeout=180s >/dev/null
+kubectl -n pp-dev-mail rollout status deploy/mailpit --timeout=180s >/dev/null
 
 step "8. recovery key (dev stand-in) and identity map"
 if [[ ! -f "${PKI}/recovery.pub" ]]; then
   openssl genpkey -algorithm ed25519 -out "${PKI}/recovery.key" 2>/dev/null
   openssl pkey -in "${PKI}/recovery.key" -pubout -out "${PKI}/recovery.pub"
 fi
-kubectl -n "${NS}" create configmap rp-recovery --from-file=recovery.pub="${PKI}/recovery.pub" --dry-run=client -o yaml | apply
+kubectl -n "${NS}" create configmap pp-recovery --from-file=recovery.pub="${PKI}/recovery.pub" --dry-run=client -o yaml | apply
 kubectl -n "${NS}" create configmap identity-map --from-file=map.yaml="${K3S}/identity-map.yaml" \
   --dry-run=client -o yaml | apply
 
@@ -151,7 +151,7 @@ kubectl -n "${NS}" rollout status "deploy/${REL}-public-pool-services" --timeout
 
 step "10. hub e2e"
 status=0
-RP_E2E_DOMAIN="${DOMAIN}" RP_E2E_PORT=8443 RP_E2E_CA="${PKI}/ca.crt" RP_E2E_VALUES="${HERE}/values.yaml" \
+PP_E2E_DOMAIN="${DOMAIN}" PP_E2E_PORT=8443 PP_E2E_CA="${PKI}/ca.crt" PP_E2E_VALUES="${HERE}/values.yaml" \
   python3 "${K3S}/hub-e2e.py" || status=$?
 
 if [[ "${1:-}" == --keep ]]; then

@@ -28,14 +28,14 @@ engine:
     email:
       enabled: true
       from: "Public Pool (k3s-local) <public-pool@k3s.localhost>"
-      smtp: { host: mailpit.rp-dev-mail.svc.cluster.local, port: 1025, tls: none }
+      smtp: { host: mailpit.pp-dev-mail.svc.cluster.local, port: 1025, tls: none }
     # operator@example.org in Dex (deploy/k3s-local/dex.yaml).
-    bootstrapOperators: [Cg1ycC1vcGVyYXRvci0xEgVsb2NhbA]
+    bootstrapOperators: [Cg1wcC1vcGVyYXRvci0xEgVsb2NhbA]
     database:
       mode: bundled
       bundled: { size: 1Gi }
     signing:
-      recoveryPublicKeyRef: { name: rp-recovery, key: recovery.pub }
+      recoveryPublicKeyRef: { name: pp-recovery, key: recovery.pub }
     caBundleRef: { name: k3s-local-ca, key: ca.crt }   # to trust Dex's certificate
   site:
     name: k3s-local
@@ -65,7 +65,7 @@ platform:
       ingressController: { namespace: kube-system, podLabels: { app.kubernetes.io/name: traefik } }
 
 # Keys live in a bundled OpenBao (ADR-0023). Create its unseal key first:
-#   kubectl -n public-pool create secret generic rp-openbao-unseal --from-file=key=<(openssl rand 32)
+#   kubectl -n public-pool create secret generic pp-openbao-unseal --from-file=key=<(openssl rand 32)
 openbao:
   bundled:
-    unsealKeySecret: rp-openbao-unseal
+    unsealKeySecret: pp-openbao-unseal

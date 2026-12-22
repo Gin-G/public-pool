@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Gin-G/public-pool-src/engine/api"
-	"github.com/Gin-G/public-pool-src/engine/hub/access"
-	"github.com/Gin-G/public-pool-src/engine/hub/enrollment"
-	"github.com/Gin-G/public-pool-src/engine/hub/store/storetest"
-	"github.com/Gin-G/public-pool-src/engine/hub/workorders"
-	"github.com/Gin-G/public-pool-src/engine/keys"
-	"github.com/Gin-G/public-pool-src/engine/proof"
+	"github.com/Gin-G/public-pool/engine/api"
+	"github.com/Gin-G/public-pool/engine/hub/access"
+	"github.com/Gin-G/public-pool/engine/hub/enrollment"
+	"github.com/Gin-G/public-pool/engine/hub/store/storetest"
+	"github.com/Gin-G/public-pool/engine/hub/workorders"
+	"github.com/Gin-G/public-pool/engine/keys"
+	"github.com/Gin-G/public-pool/engine/proof"
 )
 
 type fixture struct {
@@ -208,15 +208,19 @@ func TestSiteAccess(t *testing.T) {
 	if !f.maySignIn("dan", "") {
 		t.Fatal("members may sign in")
 	}
-	q, err := f.svc.RequestAccess(f.ctx, "dan", "alpha", "climate runs")
+	q, err := f.svc.RequestAccess(f.ctx, "dan", "alpha", "vscode", "small", "climate runs")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.RequestAccess(f.ctx, "dan", "alpha", ""); !refused(err) {
+	if _, err := f.svc.RequestAccess(f.ctx, "dan", "alpha", "vscode", "small", ""); !refused(err) {
 		t.Fatalf("second pending request: %v", err)
 	}
 	if _, err := f.svc.DecideRequest(f.ctx, "bob", f.roles("bob"), q.ID, true, ""); !errors.Is(err, access.ErrNotFound) {
 		t.Fatalf("a site user deciding: %v", err)
+	}
+	// Approving is the site's call: an operator who isn't its admin can't.
+	if _, err := f.svc.DecideRequest(f.ctx, "op", f.roles("op"), q.ID, true, ""); !refused(err) || f.mayLaunch("dan", "alpha") {
+		t.Fatalf("an operator approving: %v", err)
 	}
 	if got, err := f.svc.DecideRequest(f.ctx, "ann", f.roles("ann"), q.ID, true, "welcome"); err != nil || got.State != "approved" {
 		t.Fatalf("approve: %+v %v", got, err)
@@ -224,8 +228,14 @@ func TestSiteAccess(t *testing.T) {
 	if !f.mayLaunch("dan", "alpha") {
 		t.Fatal("approved request should grant site user")
 	}
-	if _, err := f.svc.RequestAccess(f.ctx, "dan", "alpha", ""); !refused(err) {
-		t.Fatalf("asking again with access: %v", err)
+	if r := f.roles("dan"); !r.MayLaunch("alpha", "vscode", "small") || r.MayLaunch("alpha", "vscode", "large") || r.MayLaunch("alpha", "steam", "small") {
+		t.Fatalf("dan gets exactly what he asked for: %+v", r)
+	}
+	if _, err := f.svc.RequestAccess(f.ctx, "dan", "alpha", "vscode", "small", ""); !refused(err) {
+		t.Fatalf("asking again for what he has: %v", err)
+	}
+	if _, err := f.svc.RequestAccess(f.ctx, "dan", "alpha", "steam", "large", ""); err != nil {
+		t.Fatalf("asking for more: %v", err)
 	}
 }
 

@@ -50,21 +50,22 @@
 <section>
   <h2>Asking for access</h2>
   <table>
-    <tr><th>Who</th><th>Site</th><th>Note</th><th>Asked</th><th></th></tr>
+    <tr><th>Who</th><th>Wants</th><th>Site</th><th>Note</th><th>Asked</th><th></th></tr>
     {{range .}}
     <tr>
       <td title="{{.Sub}}">{{.Display}}</td>
+      <td>{{template "asked-for" .}}</td>
       <td><a href="/sites/{{.Site}}">{{.Site}}</a></td>
       <td>{{.Note}}</td>
       <td title="{{ts .RequestedAt}}">{{ago .RequestedAt}}</td>
       <td>
-        <form method="post" action="/access-requests/{{.ID}}/approve" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="/?tab=people"><button type="submit">Approve</button></form>
+        {{if or (has $.Session.Roles.AdminSites .Site) (not .Template)}}<form method="post" action="/access-requests/{{.ID}}/approve" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="/?tab=people"><button type="submit">Approve</button></form>{{else}}<span class="hint">a site admin approves</span>{{end}}
         <form method="post" action="/access-requests/{{.ID}}/decline" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="/?tab=people"><button type="submit" class="secondary">Decline</button></form>
       </td>
     </tr>
     {{end}}
   </table>
-  <p class="hint">Approving makes them a site user there. If a site admin removed someone from their site, only a site admin can add them back.</p>
+  <p class="hint">Only a site's own admins can approve what people launch there; you can decline.</p>
 </section>
 {{end}}
 
@@ -72,16 +73,16 @@
   <h2>Add someone</h2>
   <form method="post" action="/people" class="stack">
     <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="/?tab=people">
-    <label>Email (or subject) <input name="who" required maxlength="320" placeholder="researcher@university.edu" autocomplete="off"></label>
+    <label>Email (or subject) <input name="who" required maxlength="320" placeholder="person@example.org" autocomplete="off"></label>
     {{with .Sites}}
     <fieldset class="choices">
-      <legend>Sites they may launch at (optional)</legend>
+      <legend>Make them a site user at (optional)</legend>
       {{range .}}<label class="check"><input type="checkbox" name="site" value="{{.Name}}"> {{.Name}}</label>{{end}}
     </fieldset>
     {{end}}
     <button type="submit">Add</button>
   </form>
-  <p class="hint">They become a <strong>member</strong> (they may sign in and ask sites for access) and a <strong>site user</strong> at each site you tick (they may launch sessions there, with that site's templates and sizes). Someone who hasn't signed in yet gets this when they first sign in with that verified email. Change it later with <strong>Manage access</strong>.</p>
+  <p class="hint">They become a <strong>member</strong> (they may sign in and ask sites for access) and a <strong>site user</strong> at each site you tick (that site's admins then approve what they may launch). Someone who hasn't signed in yet gets this when they first sign in with that verified email. Change it later with <strong>Manage access</strong>.</p>
 </section>
 
 <section>
@@ -100,7 +101,7 @@
     {{end}}
   </table>
   {{else}}<p class="empty">Nobody has signed in yet.</p>{{end}}
-  <p class="hint"><strong>Hub operators</strong> run the pool and may launch at every site unless a site's admin removed them. <strong>Site admins</strong> may launch at their sites and decide who else may. <strong>Members</strong> may sign in, and launch at the sites listed for them. There can be any number of each.</p>
+  <p class="hint"><strong>Hub operators</strong> run the pool and may launch at every site unless a site's admin removed them. <strong>Site admins</strong> may launch anything at their sites and approve what others launch there. <strong>Members</strong> may sign in, and launch what the admins of the sites listed for them approved. There can be any number of each.</p>
 </section>
 
 {{with .Pending}}
@@ -326,7 +327,7 @@
     <input type="hidden" name="csrf" value="{{$csrf}}">
     <input type="hidden" name="return" value="/?tab=requests">
     <label>Site name <input name="site" required pattern="[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?" placeholder="uni-hpc1" autocomplete="off"></label>
-    <label class="grow">Email (or subject) <input name="owner" required maxlength="320" placeholder="admin@university.edu" autocomplete="off"></label>
+    <label class="grow">Email (or subject) <input name="owner" required maxlength="320" placeholder="admin@example.org" autocomplete="off"></label>
     <label>Good for
       <select name="ttl">
         <option value="1h">1 hour</option>

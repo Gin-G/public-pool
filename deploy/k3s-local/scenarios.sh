@@ -19,8 +19,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${HERE}/../.." && pwd)"
 export KUBECONFIG="${KUBECONFIG:-${HOME}/.kube/k3s-local.yaml}"
 NS=public-pool
-REL=rp
-FULL=rp-public-pool
+REL=pp
+FULL=pp-public-pool
 AGENT_SA=system:serviceaccount:${NS}:${FULL}-agent
 BIN="${REPO_ROOT}/bin/public-pool-agent"
 WORK="$(mktemp -d)"
@@ -127,7 +127,7 @@ rb() { # rb NAMESPACE CLUSTERROLE [SUBJECT] -> RoleBinding manifest (default sub
   cat <<YAML
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
-metadata: { name: rp-fence-test, namespace: $1 }
+metadata: { name: pp-fence-test, namespace: $1 }
 roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: $2 }
 subjects: [${3:-"{ kind: ServiceAccount, name: ${FULL}-agent, namespace: ${NS} }"}]
 YAML
@@ -143,16 +143,16 @@ YAML
 }
 FENCE="ValidatingAdmissionPolicy"   # denial from the admission fence
 RBAC="cannot "                       # denial from RBAC ("... cannot create resource ...")
-allowed "create namespace rp-s-fence-test"        ak create --dry-run=server -f - < <(sessionns rp-s-fence-test)
+allowed "create namespace pp-s-fence-test"        ak create --dry-run=server -f - < <(sessionns pp-s-fence-test)
 denied  "create namespace not-a-session"           "${FENCE}" ak create namespace not-a-session --dry-run=server
-denied  "create an unlabelled rp-s- namespace"     "${FENCE}" ak create namespace rp-s-plain --dry-run=server
-denied  "create a baseline session namespace"      "${FENCE}" ak create --dry-run=server -f - < <(sessionns rp-s-baseline baseline)
+denied  "create an unlabelled pp-s- namespace"     "${FENCE}" ak create namespace pp-s-plain --dry-run=server
+denied  "create a baseline session namespace"      "${FENCE}" ak create --dry-run=server -f - < <(sessionns pp-s-baseline baseline)
 denied  "delete namespace ${NS}"                    "${FENCE}" ak delete namespace "${NS}" --dry-run=server
 # A prefixed namespace someone else made is out of the agent's reach (ADR-0026).
-kubectl create namespace rp-s-not-the-agents >/dev/null 2>&1
-denied  "delete someone else's rp-s- namespace"    "${FENCE}" ak delete namespace rp-s-not-the-agents --dry-run=server
-denied  "bind in someone else's rp-s- namespace"   "${FENCE}" ak create --dry-run=server -f - < <(rb rp-s-not-the-agents "${FULL}-session")
-kubectl delete namespace rp-s-not-the-agents --wait=false >/dev/null 2>&1
+kubectl create namespace pp-s-not-the-agents >/dev/null 2>&1
+denied  "delete someone else's pp-s- namespace"    "${FENCE}" ak delete namespace pp-s-not-the-agents --dry-run=server
+denied  "bind in someone else's pp-s- namespace"   "${FENCE}" ak create --dry-run=server -f - < <(rb pp-s-not-the-agents "${FULL}-session")
+kubectl delete namespace pp-s-not-the-agents --wait=false >/dev/null 2>&1
 denied  "bind session role in kube-system"          "${FENCE}" ak create --dry-run=server -f - < <(rb kube-system "${FULL}-session")
 denied  "create pod in default"                     "${RBAC}"  ak run fence-test -n default --image=busybox --restart=Never --dry-run=server
 denied  "read secrets in kube-system"               "${RBAC}"  ak get secrets -n kube-system
@@ -160,17 +160,17 @@ denied  "create a Secret other than its credential" "${FENCE}" ak -n "${NS}" cre
 denied  "create a Secret in kube-system"            "${RBAC}"  ak -n kube-system create secret generic x --from-literal=x=y --dry-run=server
 denied  "read the hub's OIDC client secret"         "${RBAC}"  ak -n "${NS}" get secret hub-oidc
 # Real (not dry-run) round trip through the allowed path, then clean up.
-if ak create -f - < <(sessionns rp-s-fence-test) >/dev/null 2>&1 && ak create -f - < <(rb rp-s-fence-test "${FULL}-session") >/dev/null 2>&1; then
+if ak create -f - < <(sessionns pp-s-fence-test) >/dev/null 2>&1 && ak create -f - < <(rb pp-s-fence-test "${FULL}-session") >/dev/null 2>&1; then
   sleep 2
-  allowed "create pod inside its own session namespace" ak run fence-test -n rp-s-fence-test --image=busybox --restart=Never --dry-run=server
+  allowed "create pod inside its own session namespace" ak run fence-test -n pp-s-fence-test --image=busybox --restart=Never --dry-run=server
   # Even inside its own namespace, it can bind only the session role, only to itself.
-  denied "bind cluster-admin in its own session namespace" "not currently held" ak create --dry-run=server -f - < <(rb rp-s-fence-test cluster-admin)
-  denied "bind the session role to system:authenticated" "${FENCE}" ak create --dry-run=server -f - < <(rb rp-s-fence-test "${FULL}-session" "{ kind: Group, name: 'system:authenticated', apiGroup: rbac.authorization.k8s.io }")
-  denied "bind the session role to another ServiceAccount" "${FENCE}" ak create --dry-run=server -f - < <(rb rp-s-fence-test "${FULL}-session" "{ kind: ServiceAccount, name: default, namespace: kube-system }")
+  denied "bind cluster-admin in its own session namespace" "not currently held" ak create --dry-run=server -f - < <(rb pp-s-fence-test cluster-admin)
+  denied "bind the session role to system:authenticated" "${FENCE}" ak create --dry-run=server -f - < <(rb pp-s-fence-test "${FULL}-session" "{ kind: Group, name: 'system:authenticated', apiGroup: rbac.authorization.k8s.io }")
+  denied "bind the session role to another ServiceAccount" "${FENCE}" ak create --dry-run=server -f - < <(rb pp-s-fence-test "${FULL}-session" "{ kind: ServiceAccount, name: default, namespace: kube-system }")
 else
-  fail "could not set up rp-s-fence-test through the allowed path"
+  fail "could not set up pp-s-fence-test through the allowed path"
 fi
-ak delete namespace rp-s-fence-test --wait=false >/dev/null 2>&1
+ak delete namespace pp-s-fence-test --wait=false >/dev/null 2>&1
 
 #################################################################################
 section "S4 failure paths (admin CLI)"

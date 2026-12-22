@@ -1,0 +1,5 @@
+{{- /*
+The static identity map: the agent reads publicPool.identityMapping.static.ref (ConfigMap or Secret owned by the admin; the chart never creates it).
+
+Renders nothing. See ADR-0004, docs/identity-mapping.md.
+*/ -}}
