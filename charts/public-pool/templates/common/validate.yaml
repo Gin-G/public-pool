@@ -13,7 +13,7 @@ Renders nothing on success. No cluster lookups (ADR-0010).
 {{- /* OpenBao holds every signing key (ADR-0023). */ -}}
 {{- if eq $v.openbao.mode "bundled" -}}
 {{- if not $v.openbao.bundled.unsealKeySecret -}}
-{{- fail "openbao.bundled.unsealKeySecret is required with openbao.mode=bundled: create it with `kubectl -n <namespace> create secret generic rp-openbao-unseal --from-file=key=<(openssl rand 32)` (or use openbao.mode=external)" -}}
+{{- fail "openbao.bundled.unsealKeySecret is required with openbao.mode=bundled: create it with `kubectl -n <namespace> create secret generic pp-openbao-unseal --from-file=key=<(openssl rand 32)` (or use openbao.mode=external)" -}}
 {{- end -}}
 {{- else if eq $v.openbao.mode "external" -}}
 {{- if not (or (hasPrefix "https://" $v.openbao.address) (regexMatch "^http://[a-z0-9]([-a-z0-9]*[a-z0-9])?\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?\\.svc(\\.cluster\\.local)?(:[0-9]+)?(/|$)" $v.openbao.address)) -}}
@@ -44,7 +44,7 @@ subject under My sites so the first operator can be added with helm upgrade. */ 
 {{- end -}}
 {{- end -}}
 {{- if not $v.engine.hub.signing.recoveryPublicKeyRef.name -}}
-{{- fail "engine.hub.signing.recoveryPublicKeyRef.name is required when role includes hub: run `public-pool recovery-key init` offline and store only the public key in a ConfigMap (ADR-0012)" -}}
+{{- fail "engine.hub.signing.recoveryPublicKeyRef.name is required when role includes hub: make an Ed25519 key offline and store only its public half in a ConfigMap (docs/quickstart.md step 3, ADR-0012)" -}}
 {{- end -}}
 {{- if not $v.global.baseDomain -}}
 {{- fail "global.baseDomain is required when role includes hub (hub and session host names)" -}}
@@ -92,7 +92,7 @@ subject under My sites so the first operator can be added with helm upgrade. */ 
 {{- fail "publicPool.auth.existingSecret (OIDC client-id/client-secret) is required when role includes hub" -}}
 {{- end -}}
 {{- if and (eq $v.publicPool.auth.provider "oidc") (not $v.publicPool.auth.issuer) -}}
-{{- fail "publicPool.auth.issuer is required when publicPool.auth.provider=oidc" -}}
+{{- fail "publicPool.auth.issuer is required when role includes hub: the URL of your OIDC provider, e.g. https://idp.example.org (or publicPool.auth.provider=cilogon)" -}}
 {{- end -}}
 {{- if and (eq $v.engine.hub.database.mode "external") (not $v.engine.hub.database.existingSecret) -}}
 {{- fail "engine.hub.database.existingSecret is required when engine.hub.database.mode=external" -}}

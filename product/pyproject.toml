@@ -1,0 +1,34 @@
+# Public Pool — hub product services (Python/FastAPI). ADR-0006, ADR-0016.
+# Pins are exact on purpose; bump them deliberately.
+[project]
+name = "public-pool-services"
+version = "0.1.0.dev0"
+description = "Public Pool hub product services: launch pages and sessions API"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi==0.165.0",
+  "uvicorn==0.54.0",
+  "pydantic==2.14.3",
+  "jinja2==3.1.6",
+  "httpx==0.28.1",
+  "python-multipart==0.0.34",
+  "prometheus-client==0.26.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest==9.2.0",
+  "ruff==0.17.5",
+]
+
+[build-system]
+requires = ["hatchling==1.27.0"]   # TODO(verify) current
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["services/public_pool"]
+
+[tool.pytest.ini_options]
+testpaths = ["services/tests"]
+pythonpath = ["services"]

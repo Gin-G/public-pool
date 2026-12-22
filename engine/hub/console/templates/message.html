@@ -1,0 +1,12 @@
+{{define "content"}}
+<h1>{{.Title}}</h1>
+{{with .Data}}
+<section>
+<h2>What happened</h2>
+<p>{{.Text}}</p>
+{{with .Fields}}<dl class="fields">{{range $k, $v := .}}<dt>{{$k}}</dt><dd><code>{{$v}}</code></dd>{{end}}</dl>{{end}}
+{{with .Href}}<p><a class="button" href="{{.}}">{{$.Data.Label}}</a></p>{{end}}
+</section>
+{{end}}
+<p class="back"><a href="/">← Back to the hub</a></p>
+{{end}}

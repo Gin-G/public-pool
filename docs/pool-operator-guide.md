@@ -1,10 +1,8 @@
 # Pool operator guide
 
-> Status: **Phase 0 draft.** Describes intended behavior.
-
-You run the hub: the portal, the public API and enrollment. You decide which
-sites are in the pool. Sites decide everything about their own clusters,
-including what they host.
+You run the hub: sign-in, who may use which site, and which clusters are in
+the pool. Sites decide everything about their own clusters, including what
+they host.
 
 ## Install the hub
 
@@ -14,35 +12,29 @@ the values at them. Start from
 [`charts/public-pool/examples/hub-own-config.yaml`](../charts/public-pool/examples/hub-own-config.yaml);
 the chart refuses to install until each required value is set, and says which.
 
-1. **Chart and images.** Install a released chart: it pins the hub and agent
-   images by digest, so there is nothing to set
-   (`helm install rp oci://<registry>/<project>/public-pool --version X.Y.Z`,
-   after `helm registry login`; see [releasing.md](https://github.com/Gin-G/public-pool-src/blob/main/docs/releasing.md)). Or, from a
-   checkout, build and push the hub image to a registry your cluster can pull
-   from (and the agent image, for sites):
+1. **Chart and images.** Install a released chart. It pins every image by
+   digest, so there is nothing to set, and pulling needs no login:
 
    ```bash
-   docker build -f cmd/public-pool-hub/Dockerfile --build-arg VERSION=0.1.0-$(git rev-parse --short HEAD) \
-     -t registry.example.org/public-pool-hub:0.1.0-$(git rev-parse --short HEAD) .
-   docker push registry.example.org/public-pool-hub:0.1.0-$(git rev-parse --short HEAD)
+   helm install pp oci://ghcr.io/gin-g/public-pool --version <X.Y.Z> \
+     -n public-pool --create-namespace -f my-values.yaml
    ```
 
-   Set `images.hub.repository` and `.tag` (never `latest`) and, on top of a
-   released chart, `digest: ""` (a digest wins over a tag). Set
-   `global.imagePullSecrets` if the registry is private.
-2. **OIDC.** Register a client with your OIDC provider (CILogon in production;
-   any OIDC provider works, e.g. Dex), redirect URI
+   The [releases page](https://github.com/Gin-G/public-pool/releases) has the current version and how to verify its
+   signatures first. To pull from a mirror of your own, set each
+   `images.<component>.repository` (the digest stays the same) and, if it's
+   private, `global.imagePullSecrets`.
+2. **OIDC.** Register a client with your OIDC provider (any works), redirect URI
    `https://<hubHost>/auth/callback`. Store `client-id` and `client-secret` in a
    Secret named by `publicPool.auth.existingSecret`; set
-   `publicPool.auth.issuer`. Sign-in is OIDC only (ADR-0014).
+   `publicPool.auth.issuer`. Sign-in is OIDC only.
 3. **Postgres.** `engine.hub.database.mode: external` with a Secret holding a
-   `uri` (recommended), or `bundled` with the CloudNativePG operator
-   ([ADR-0011](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0011-hub-database.md)).
+   `uri` (recommended), or `bundled` with the CloudNativePG operator.
 4. **HTTPS.** These host names must resolve to your ingress:
    - `pool.<baseDomain>` (console and launch page);
    - `pool-agents.<baseDomain>` (site agents);
    - `pool-sessions-<site>.<baseDomain>`, one per site, added as you approve
-     each site (its sessions, each under `/s/<id>/`; ADR-0018, ADR-0029;
+     each site (its sessions, each under `/s/<id>/`;
      `engine.hub.tunnel.sessionHost`). The Ingress already routes any site;
      no wildcard DNS. With ExternalDNS, the hub and agent hosts are published
      from the hub's Ingress, and with
@@ -79,7 +71,7 @@ the chart refuses to install until each required value is set, and says which.
 
 There is **no auto-enrollment**. Every site needs an invitation issued to a
 person, that person's confirmation of their cluster, and your explicit
-approval ([ADR-0014](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0014-site-admin-sign-in.md)). All of it happens in
+approval. All of it happens in
 the hub console behind sign-in; nothing secret is sent by email or chat.
 
 1. **Invite.** Invite a person directly by email or OIDC subject for one site
@@ -101,7 +93,7 @@ the hub console behind sign-in; nothing secret is sent by email or chat.
 4. **Add its sessions host to DNS**: `pool-sessions-<site>.<baseDomain>`
    pointing where the hub's other hosts point (behind a Cloudflare tunnel,
    also add the hostname to the tunnel's routes). Each site's sessions get
-   their own origin ([ADR-0029](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0029-sessions-host-per-site.md)); there
+   their own origin; there
    is no wildcard DNS, and the Ingress already routes any site. With
    `platform.dns.externalDNS.sessionRecords.enabled` there's nothing to do:
    the hub creates the record's DNSEndpoint within 30 seconds of approval,
@@ -120,18 +112,36 @@ operations: `public-pool invite create --site NAME --for EMAIL`,
 
 | Task | Command / place |
 |---|---|
-| Let someone launch | Operator console → People → **Add someone**, ticking the sites they may launch at; later, **Manage access** sets their role at each site (no access, site user, site admin) |
+| Let someone launch | Operator console → People → **Add someone**, ticking the sites they should have access to; later, **Manage access** sets their role at each site. Each site's admins then approve what they may launch; you can't, unless you're also an admin of that site (next row) |
+| Approve launches at a site yourself | The site's page → **Access** → **Make me a site admin**. You can then do everything its admins can. They see it, and can undo it; if one of them removed you from the site, only they can let you back |
 | Make someone an operator or site admin | People → **Manage access** (any number of each) |
-| See and moderate what sites host | Operator console → **Templates & bans**. Each site owns its templates ([ADR-0034](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0034-sites-own-templates.md)): those in its chart values, and any its admins add on its Apps tab. You can't add or change them. You can **ban** one site's template, or an image repository at one site or every site, with a reason the site's admins see; a banned template isn't listed and the hub won't launch it (sessions already running keep running). **Lift** a ban to undo it. Bans are audited as alerts. |
-| Set how long sessions may sit idle and run | Operator console → **Limits** → Session timeouts: the pool's default (until you set one, `engine.hub.sessionTimeouts`: 2h idle, 7d in all). Every site inherits it unless its admins set their own on the site's Limits tab; a site's chart may cap both. Each site's agent enforces them ([ADR-0033](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0033-session-timeouts.md)) |
+| See and moderate what sites host | Operator console → **Templates & bans**. Each site owns its templates: those in its chart values, and any its admins add on its Apps tab. You can't add or change them. You can **ban** one site's template, or an image repository at one site or every site, with a reason the site's admins see; a banned template isn't listed and the hub won't launch it (sessions already running keep running). **Lift** a ban to undo it. Bans are audited as alerts. |
+| Set how long sessions may sit idle and run | Operator console → **Limits** → Session timeouts: the pool's default (until you set one, `engine.hub.sessionTimeouts`: 2h idle, 7d in all). Every site inherits it unless its admins set their own on the site's Limits tab; a site's chart may cap both. Each site's agent enforces them |
 | See site health | Operator console → Pool (a tile per site with health and CPU, memory, GPU and session gauges; click one for its page). **(design)** `public-pool site list` |
-| Warn people, cordon or drain a site | The site's page → **Maintenance**: a window with a message, a start (now or later), an end, and notice / cordon / drain ([ADR-0024](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0024-site-lifecycle-and-maintenance.md)). Its admins can't end a window you set |
-| Warn everyone (e.g. before a hub upgrade) | Operator console → **Maintenance** → pool-wide notice. Sessions keep running while the hub restarts; only their connection through the hub drops |
+| Warn people, cordon or drain a site | The site's page → **Maintenance**: a window with a message, a start (now or later), an end, and notice / cordon / drain. Its admins can't end a window you set |
+| Warn everyone (e.g. before a hub upgrade) | Operator console → **Maintenance** → pool-wide notice. Sessions keep running while the hub restarts; only their connection through the hub drops, for a few seconds with [several replicas](#more-than-one-replica) |
 | Remove a site | The site's page → Maintenance → **Remove** (drain first; force if its agent is gone). Rejoining needs a new invitation |
 | Forget a removed site | Its page → Maintenance → **Delete**: its settings and session history go, the audit log stays, the name is free |
 | Revoke an unused invitation | Console → Invitations (`revokeInvitation`) |
 | Audit | Operator console → **Audit** tab. **(design)** `listAuditEvents` |
-| Pilot metrics | Prometheus metrics ([metrics.md](metrics.md)); [pilot-log.md](https://github.com/Gin-G/public-pool-src/blob/main/docs/pilot-log.md). **(design)** `getPilotMetrics` |
+| Pilot metrics | Prometheus metrics ([metrics.md](metrics.md)). **(design)** `getPilotMetrics` |
+
+## More than one replica
+
+`engine.hub.replicas: 2` runs two hubs and two launch pages, on different nodes
+when there are any.
+If one goes away, people whose connection went through it reconnect within
+seconds, and so do its sites. Sites need no change.
+
+- The hub is only as available as what it depends on. With bundled Postgres,
+  also set `engine.hub.database.bundled.instances: 2` or more; bundled OpenBao
+  runs one instance, and while it's down nobody can launch (open sessions
+  keep working).
+- Each replica opens its own database connections, and an update runs one more
+  for a moment, so your Postgres's `max_connections` must allow for them.
+- Replicas talk to each other on port 8083, over mutual TLS. The chart's
+  NetworkPolicy allows it; if you wrote your own, allow hub pods to reach each
+  other there.
 
 ## Keys and rotation
 
@@ -149,10 +159,9 @@ operations: `public-pool invite create --site NAME --for EMAIL`,
 ## If the hub is compromised
 
 1. Revoke the hub's OpenBao role, so it can't sign with the pool's key. That
-   alone may not be enough: sites trust any key an already-trusted key
-   endorsed, at once, so a compromised hub may have had OpenBao endorse a key
-   of its own and can keep signing with it (threat model T-1;
-   **(design)** announcement windows and recovery statements).
+   alone may not be enough: a compromised hub may have had OpenBao endorse a
+   key of its own, and sites trust it once it has been announced for 7 days.
+   **(design)** Recovery statements.
 2. Tell the site admins immediately: they should stop their agents
    (`kubectl scale deploy … --replicas=0`), which stops all new sessions.
 3. Rotate the signing key, revoke all site credentials, and re-enroll sites
@@ -161,12 +170,11 @@ operations: `public-pool invite create --site NAME --for EMAIL`,
    annotations, and the agent's logs) against what the hub believes happened.
    **(design)** A site-side audit log per session.
 
-See [threat model T-1](https://github.com/Gin-G/public-pool-src/blob/main/docs/security/threat-model.md).
-
 ## Vanished sites
 
 Sites that stop reporting become `Unreachable`, then `Lost` after
 `engine.hub.siteLostAfter`. They return automatically if they reconnect with a
 valid credential. Otherwise they are cleaned up after the retention period
 ([site-enrollment.md#vanished-sites](site-enrollment.md#vanished-sites)).
-Expect this constantly from Codespaces sites in Phase 2.
+Expect this from Codespaces and home machines. **(design)** `Lost` and the
+cleanup: today a site stays `Unreachable` until you remove it.

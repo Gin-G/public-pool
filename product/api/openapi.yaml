@@ -1,0 +1,422 @@
+# Public Pool — product API (DRAFT). Only the /sessions* operations have
+# handlers; sign-in is the hub console's (engine/hub/console). The audit and
+# metrics operations are (design).
+#
+# Product API served by the hub's product services (Python/FastAPI,
+# ADR-0006): login, sites, sessions, audit and pilot metrics. The portal is its
+# only browser client.
+#
+# Also defines payload schemas the product registers with the engine:
+#   - work-order payloadType `session.v1` / `session-stop.v1`
+#
+# Authorization: DEFAULT DENY via `x-public-pool-roles`. Roles: anonymous,
+# user, site-agent (own site), site-admin (own site), pool-operator,
+# hub-internal. Matrix: docs/security/authz-matrix.md.
+openapi: 3.1.0
+info:
+  title: Public Pool product API
+  version: 0.1.0-draft
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+servers:
+  - url: https://pool.example.org/api/v1
+    description: Example hub
+tags:
+  - name: auth
+  - name: sites
+  - name: sessions
+  - name: admin
+
+security:
+  - portalSession: []
+
+paths:
+  /auth/login:
+    get:
+      operationId: login
+      x-public-pool-listener: [public]
+      tags: [auth]
+      summary: Start OIDC login with the pool's identity provider
+      security: [{}]
+      x-public-pool-roles:
+        - { role: anonymous, scope: pool }
+      parameters:
+        - { name: returnTo, in: query, schema: { type: string } }
+      responses:
+        '302': { description: Redirect to the IdP }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/callback:
+    get:
+      operationId: authCallback
+      summary: OIDC sign-in callback
+      x-public-pool-listener: [public]
+      tags: [auth]
+      security: [{}]
+      x-public-pool-roles:
+        - { role: anonymous, scope: "valid OIDC state/nonce" }
+      parameters:
+        - { name: code, in: query, required: true, schema: { type: string } }
+        - { name: state, in: query, required: true, schema: { type: string } }
+      responses:
+        '302': { description: Sets the portal session cookie and redirects }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/logout:
+    post:
+      operationId: logout
+      summary: Sign out
+      x-public-pool-listener: [public]
+      tags: [auth]
+      x-public-pool-roles:
+        - { role: user, scope: self }
+        - { role: site-admin, scope: self }
+        - { role: pool-operator, scope: self }
+      responses:
+        '204': { description: Logged out (portal session ended; running sessions unaffected) }
+
+  /me:
+    get:
+      operationId: getMe
+      x-public-pool-listener: [public]
+      tags: [auth]
+      summary: Who am I — pool identity (sub), roles, and claims the hub holds
+      description: Shows the `sub` users need for site identity maps (docs/identity-mapping.md).
+      x-public-pool-roles:
+        - { role: user, scope: self }
+        - { role: site-admin, scope: self }
+        - { role: pool-operator, scope: self }
+      responses:
+        '200':
+          description: Current user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /sites:
+    get:
+      operationId: listSites
+      x-public-pool-listener: [public]
+      tags: [sites]
+      summary: Site list with status, as users see it
+      x-public-pool-roles:
+        - { role: user, scope: "active sites" }
+        - { role: site-admin, scope: "active sites + own site detail" }
+        - { role: pool-operator, scope: pool }
+      responses:
+        '200':
+          description: Sites
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SiteSummary' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /sessions:
+    post:
+      operationId: launchSession
+      x-public-pool-listener: [public]
+      tags: [sessions]
+      summary: Launch a session (hub authorizes, then the site enforces)
+      x-public-pool-roles:
+        - { role: user, scope: self }
+        - { role: site-admin, scope: self }
+        - { role: pool-operator, scope: self }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LaunchRequest' }
+      responses:
+        '202':
+          description: Work order issued; poll getSession
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        default: { $ref: '#/components/responses/Problem' }
+    get:
+      operationId: listMySessions
+      summary: List your sessions
+      x-public-pool-listener: [public]
+      tags: [sessions]
+      x-public-pool-roles:
+        - { role: user, scope: self }
+        - { role: site-admin, scope: self }
+        - { role: pool-operator, scope: self }
+      parameters:
+        - { name: state, in: query, schema: { $ref: '#/components/schemas/SessionPhase' } }
+      responses:
+        '200':
+          description: The caller's sessions
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Session' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /sessions/{sessionId}:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    get:
+      operationId: getSession
+      summary: Get one of your sessions
+      x-public-pool-listener: [public]
+      tags: [sessions]
+      x-public-pool-roles:
+        - { role: user, scope: own-session }
+      responses:
+        '200':
+          description: Session
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: stopSession
+      x-public-pool-listener: [public]
+      tags: [sessions]
+      summary: Stop a session (issues a session-stop.v1 work order)
+      x-public-pool-roles:
+        - { role: user, scope: own-session }
+      responses:
+        '202': { description: Stopping }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /admin/audit:
+    get:
+      operationId: listAuditEvents
+      summary: List audit events
+      x-public-pool-listener: [public]
+      tags: [admin]
+      x-public-pool-roles:
+        - { role: pool-operator, scope: pool }
+        - { role: site-admin, scope: own-site }
+        - { role: user, scope: "own events" }
+      parameters:
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+        - { name: site, in: query, schema: { type: string } }
+        - { name: actor, in: query, schema: { type: string } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Audit events
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/AuditEvent' }
+                  nextCursor: { type: string }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /admin/metrics/pilot:
+    get:
+      operationId: getPilotMetrics
+      x-public-pool-listener: [public]
+      tags: [admin]
+      summary: Pilot metrics (docs/pilot-log.md)
+      x-public-pool-roles:
+        - { role: pool-operator, scope: pool }
+        - { role: site-admin, scope: own-site }
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+      responses:
+        '200':
+          description: Aggregated metrics
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PilotMetrics' }
+        default: { $ref: '#/components/responses/Problem' }
+
+components:
+  securitySchemes:
+    portalSession:
+      type: apiKey
+      in: cookie
+      name: pp_session
+      description: Portal session cookie set after OIDC login.
+
+  parameters:
+    SessionId:
+      name: sessionId
+      in: path
+      required: true
+      schema: { type: string }
+
+  responses:
+    Problem:
+      description: Error (RFC 9457)
+      content:
+        application/problem+json:
+          schema:
+            type: object
+            properties:
+              type: { type: string }
+              title: { type: string }
+              status: { type: integer }
+              detail: { type: string }
+              reason: { $ref: '#/components/schemas/RejectionReason' }
+
+  schemas:
+    Interface:
+      type: string
+      description: The kinds a site may run (publicPool.sessions.interfaces, ADR-0034). `web` is any HTTP app.
+      enum: [terminal, codeServer, desktop, jupyterlab, web]
+
+    SiteSummary:
+      type: object
+      required: [name, status]
+      properties:
+        name: { type: string }
+        organization: { type: string }
+        status: { type: string, enum: [available, degraded, draining, unavailable] }
+        interfaces:
+          type: array
+          items: { $ref: '#/components/schemas/Interface' }
+        flavors:
+          type: array
+          items: { type: string }
+        onboardingURL: { type: string, format: uri, description: "Where to request an account at this site" }
+
+    LaunchRequest:
+      type: object
+      required: [site, template]
+      properties:
+        template: { type: string, description: "One of the site's templates (ADR-0034)" }
+        flavor: { type: string, description: "One of the template's sizes at the site; omitted means its first" }
+        site: { type: string }
+
+    SessionPhase:
+      type: string
+      enum: [Requested, Rejected, Scheduling, Starting, Running, Stopping, Stopped, Failed, Lost]
+
+    Session:
+      type: object
+      required: [id, site, interface, phase, createdAt]
+      properties:
+        id: { type: string }
+        site: { type: string }
+        interface: { $ref: '#/components/schemas/Interface' }
+        flavor: { type: string }
+        phase: { $ref: '#/components/schemas/SessionPhase' }
+        reason: { $ref: '#/components/schemas/RejectionReason' }
+        message: { type: string }
+        url: { type: string, format: uri }
+        createdAt: { type: string, format: date-time }
+        startedAt: { type: string, format: date-time }
+        endsBy: { type: string, format: date-time, description: "maxLifetime deadline" }
+
+    RejectionReason:
+      type: string
+      description: |
+        Reason codes shared by hub and site. Shown to users, recorded for pilot
+        metrics. Details (UIDs, mount paths) stay at the site.
+      enum:
+        - unmapped              # identity-mapping F1
+        - invalid-mapping       # mapping failed validation (uid floor, unknown gid, ...)
+        - provider-unavailable  # mapping provider down; fail closed (F9)
+        - idmap-mismatch        # NFSv4 idmap / owner check failed
+        - policy-denied         # site allow/deny list or other local policy
+        - capacity              # quota / maxSessions / flavor unavailable
+        - drain                 # site draining
+        - image-not-allowed     # the template's image isn't one the site allows
+
+    SessionWorkOrderPayload:
+      type: object
+      description: |
+        Work-order payload for payloadType `session.v1`. INTENT ONLY: the site
+        renders the pod from its own templates; nothing here can express a pod
+        spec, privileges, host paths, or a UID.
+      required: [sessionId, subject, interface, flavor, timeouts]
+      additionalProperties: false
+      properties:
+        sessionId: { type: string }
+        subject:
+          type: object
+          required: [sub]
+          additionalProperties: false
+          properties:
+            sub: { type: string, description: "Pool identity (OIDC sub)" }
+            claims:
+              type: object
+              description: Only claims the site listed in engine.site.policy.requiredClaims (identity-mapping Q3).
+              additionalProperties: { type: string }
+        interface: { $ref: '#/components/schemas/Interface' }
+        flavor: { type: string }
+        timeouts:
+          type: object
+          required: [idle, maxLifetime]
+          additionalProperties: false
+          properties:
+            idle: { type: string, description: "Requested; site caps by its own policy" }
+            maxLifetime: { type: string }
+        route:
+          type: object
+          additionalProperties: false
+          properties:
+            host: { type: string, description: "Per-session host name assigned by the hub" }
+
+    SessionStopPayload:
+      type: object
+      description: Payload for payloadType `session-stop.v1`.
+      required: [sessionId, cause]
+      additionalProperties: false
+      properties:
+        sessionId: { type: string }
+        cause: { type: string, enum: [user, operator, siteLeaving, revoked] }
+
+    Me:
+      type: object
+      required: [sub, roles]
+      properties:
+        sub: { type: string }
+        displayName: { type: string }
+        idp: { type: string }
+        roles:
+          type: array
+          items: { type: string, enum: [user, site-admin, pool-operator] }
+        adminOfSites:
+          type: array
+          items: { type: string }
+
+    AuditEvent:
+      type: object
+      required: [time, actor, action, outcome]
+      properties:
+        time: { type: string, format: date-time }
+        actor: { type: string }
+        role: { type: string }
+        action: { type: string, description: "operationId or internal action" }
+        target: { type: string }
+        site: { type: string }
+        outcome: { type: string, enum: [allowed, denied, succeeded, failed] }
+        reason: { type: string }
+
+    PilotMetrics:
+      type: object
+      description: docs/pilot-log.md fields
+      properties:
+        sites: { type: integer }
+        organizations: { type: integer }
+        sessionsLaunched: { type: integer }
+        sessionDurationSeconds:
+          type: object
+          properties:
+            p50: { type: number }
+            p90: { type: number }
+        installToFirstSessionSeconds:
+          type: object
+          additionalProperties: { type: number }
+          description: Per site
+        failures:
+          type: object
+          additionalProperties: { type: integer }
+          description: Count by reason code (incl. preflight check IDs)

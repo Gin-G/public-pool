@@ -1,89 +1,99 @@
 # Public Pool
 
-**Public Pool gives researchers one central place to launch a terminal or a
-UI (VS Code, a Linux desktop, a terminal, or any web app a site hosts)
-running right next to large datasets that would be painful to move.** Independent institutions install it
-on Kubernetes clusters they already run; their site agents connect
-**outbound only** to a central hub, where researchers sign in once.
+**Public Pool connects Kubernetes clusters in different places into one pool,
+and lets people run workloads on them from one front door.** Anyone with a
+cluster can offer it as a *site*. People sign in once at the *hub* with
+OpenID Connect (OIDC), and see only the sites and apps they have been given
+access to.
 
-This repository holds everything you need to **install and run** Public Pool:
-the Helm chart, example values, the operator, site admin and researcher
-guides, and the installer. The source code behind it (hub, agent, services,
-CRDs, APIs, design docs and ADRs) lives in
-[Gin-G/public-pool-src](https://github.com/Gin-G/public-pool-src).
+What runs today is interactive sessions in the browser: VS Code, a terminal,
+a Linux desktop, or any web app a site hosts.
 
-> **Status: Phase 1, working code.** The hub (console, enrollment, work
-> orders, tunnel, limits), the site agent, and terminal, code-server and
-> desktop sessions run today on k3s, kind and Codespaces. Each site decides
-> what it hosts. Datasets,
-> environment profiles and the CILogon integration are next. Anything marked **(design)**
-> in these docs is not built yet.
+> **Status: Phase 1, working code, no release yet.** The hub, the site agent
+> and sessions run on local k3s, kind and Codespaces. [`AGENTS.md`](AGENTS.md)
+> lists what is designed but not built.
 
-## Install
+To install it, follow the [quickstart](docs/quickstart.md). To try it on one
+machine first, use the [local k3s setup](deploy/k3s-local/README.md).
 
-One chart, three shapes, chosen with `role`:
+## How it works
 
-| `role` | Installs | Who |
+1. A **pool operator** installs the hub and points it at an OIDC provider.
+2. A **site admin** installs the same chart on their cluster as a site. The
+   agent connects *out* to the hub; nothing on the cluster is exposed. The
+   site joins once its admin confirms a code and the operator approves it.
+3. The operator, or the site's admin, gives people access to the site.
+4. A **user** signs in, picks an app, a site and a size, and launches. The
+   session opens in their browser, through the agent's outbound connection, with
+   their own `.bashrc` and other settings files in it, whichever site it is at.
+
+## Who can access what
+
+Two parties decide, and both have to agree:
+
+| | Decides | How |
 |---|---|---|
-| `hub` | Hub console, public API, enrollment, work orders, session tunnel | The pool operator |
-| `site` | Site agent, preflight, session templates, admission fence | Each site admin |
-| `hub+site` | Both, in one cluster | A single-node pool, a test or a demo |
+| **Hub** | Who may sign in, who may launch which app at which size, how much they may run | OIDC sign-in, invitations, roles (operator, site admin, site user), approvals by each site's admins, limits |
+| **Site** | Who may run on its cluster, and what | Checks the person's sign-in with the identity provider itself, then its own allow and deny lists, required claims, templates, sizes and image rules |
 
-Released charts are signed and pin their images by digest
-([releasing](https://github.com/Gin-G/public-pool-src/blob/main/docs/releasing.md)):
+The hub can't widen what a site allows. It sends signed orders that say *what*
+was asked for, never how to run it: the site renders the pod from its own
+templates. A site admin's removal of someone can't be overridden by an
+operator.
 
-```bash
-helm install rp oci://ghcr.io/gin-g/public-pool --version <X.Y.Z> \
-  -n public-pool --create-namespace -f my-values.yaml
-```
+## Core design positions
 
-Or from a checkout of this repository:
-
-```bash
-helm dependency build charts/public-pool
-helm install rp charts/public-pool -n public-pool --create-namespace -f my-values.yaml
-```
-
-The chart's default values alone don't render: start from an example profile
-in [`charts/public-pool/examples/`](charts/public-pool/examples/) and follow
-the [quickstart](docs/quickstart.md). Joining a pool always takes an
-invitation, a confirmed join code and an operator's approval; there is no
-auto-enrollment.
+- **Clusters never expose their API server.** Every hub-to-site exchange
+  starts with the agent's outbound connection.
+- **Sites keep sovereignty.** They decide what they host, can turn anyone
+  away, and can leave at any time. Operators can only ban
+  ([ADR-0034](docs/adr/0034-sites-own-templates.md)).
+- **Joining is by invitation, with approval.** There is no auto-enrollment
+  ([ADR-0014](docs/adr/0014-site-admin-sign-in.md)).
+- **Any OIDC provider.** Nothing is tied to one
+  ([ADR-0036](docs/adr/0036-public-pool-is-its-own-product.md)).
+- **Sessions are locked down.** Unprivileged pods, no Kubernetes access, no
+  route into the cluster's network, and a time limit.
+- **Safe on a cluster you already run.** One Helm chart, which changes nothing
+  outside its own namespaces unless an admin opts in.
+- **Reusable core.** The machinery for a pool of clusters lives in `engine/`
+  and never imports `product/`
+  ([ADR-0001](docs/adr/0001-engine-product-boundary.md)).
 
 ## Guides
 
-| Topic | Doc |
+| For | Doc |
 |---|---|
-| Quickstart (Day-1 cluster → first session) | [docs/quickstart.md](docs/quickstart.md) |
-| Pool operator guide | [docs/pool-operator-guide.md](docs/pool-operator-guide.md) |
-| Site admin guide | [docs/site-admin-guide.md](docs/site-admin-guide.md) |
-| Researcher guide | [docs/researcher-guide.md](docs/researcher-guide.md) |
-| Chart values | [docs/chart-values.md](docs/chart-values.md) |
-| Site enrollment | [docs/site-enrollment.md](docs/site-enrollment.md) |
-| Preflight checks | [docs/preflight.md](docs/preflight.md) |
-| Sessions | [docs/sessions.md](docs/sessions.md) |
-| Identity mapping | [docs/identity-mapping.md](docs/identity-mapping.md) |
-| Datasets | [docs/datasets.md](docs/datasets.md) |
-| User environment profile | [docs/user-environment-profile.md](docs/user-environment-profile.md) |
-| OpenBao (signing keys) | [docs/openbao.md](docs/openbao.md) |
-| Prometheus metrics | [docs/metrics.md](docs/metrics.md) |
-| Architecture, threat model, ADRs | [public-pool-src/docs](https://github.com/Gin-G/public-pool-src/tree/main/docs) |
+| Trying it out | [Quickstart](docs/quickstart.md), [local k3s](deploy/k3s-local/README.md) |
+| Users | [User guide](docs/user-guide.md) |
+| Site admins | [Site admin guide](docs/site-admin-guide.md), [enrollment](docs/site-enrollment.md), [preflight](docs/preflight.md), [identity mapping](docs/identity-mapping.md) |
+| Pool operators | [Pool operator guide](docs/pool-operator-guide.md), [chart values](docs/chart-values.md), [metrics](docs/metrics.md) |
+| Developers | [Architecture](docs/architecture.md), [decisions](docs/adr/README.md), [AGENTS.md](AGENTS.md), [releasing](docs/releasing.md) |
+| Security | [Threat model](docs/security/threat-model.md), [authorization matrix](docs/security/authz-matrix.md), [credentials](docs/security/credentials.md) |
+| What's next | [Roadmap](docs/roadmap.md), [prior art](docs/prior-art.md) |
 
-## Layout
+## Repository layout
 
 ```text
-charts/public-pool/   the one Helm chart (role: hub | site | hub+site)
-  examples/           example values profiles for common cluster shapes
-docs/                 install and operating guides
-examples/             dataset catalog, identity map, user environment profile
-deploy/quick-join/    one-command installer for a machine with no Kubernetes (stub)
+cmd/                  binaries: public-pool-hub, public-pool-agent, public-pool CLI (stub)
+engine/               generic pool machinery (Go): hub/, agent/, api/, crds/
+product/              sessions (Go), launch pages and sessions API (Python),
+                      identity mapping, desktop image
+charts/public-pool/   the Helm chart, with example values in examples/
+examples/             an example identity map
+deploy/               local and test clusters: k3s-local/, kind-local/, kind/, codespaces/;
+                      quick-join/ (installer, a stub)
+docs/                 guides, architecture, decision records, security, releasing
+.claude/              skills, agents and hooks for working here with Claude Code
+.github/              CI
 ```
 
-## Contributing
+## Where this came from
 
-Chart and guide changes are made here; code changes in
-[public-pool-src](https://github.com/Gin-G/public-pool-src), which pins this
-repository as a submodule. Read [`AGENTS.md`](AGENTS.md) first.
+Public Pool is the public version of Research Pool, which gave researchers
+sessions on institutions' clusters. It shares that project's engine, and is for
+anyone with clusters to share
+([ADR-0036](docs/adr/0036-public-pool-is-its-own-product.md)).
 
 ## License
 

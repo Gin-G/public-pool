@@ -1,0 +1,156 @@
+{{define "content"}}
+{{$csrf := .Session.CSRF}}
+{{$sess := .Session}}
+{{with .Data}}
+<h1>My sites</h1>
+{{if .NoOperators}}<p class="notice"><strong>This hub has no pool operators yet.</strong> If you run it, add yourself: set <code>engine.hub.bootstrapOperators: [{{$sess.Sub}}]</code> in the chart values and run <code>helm upgrade</code>. The hub adds them when it restarts, then sign in again.</p>{{end}}
+
+<nav class="tabs" aria-label="My sites">
+  <a href="/my?tab=sites"{{if eq .Tab "sites"}} aria-current="page"{{end}}>Sites <span class="count">{{len .LaunchSites}}</span></a>
+  <a href="/my?tab=requests"{{if eq .Tab "requests"}} aria-current="page"{{end}}>Requests &amp; invitations{{with .Waiting}} <span class="count attention">{{.}}</span>{{end}}</a>
+</nav>
+
+{{if eq .Tab "sites"}}
+<section>
+  <h2>Sites you can use</h2>
+  {{with .LaunchSites}}
+  <ul class="sitelist">{{range .}}<li><strong>{{.}}</strong>{{if has $.Data.AdminSites .}} <span class="kind invited">site admin</span>{{end}} <span class="hint">You may launch: {{approvals ($sess.Roles.Approved .)}}</span></li>{{end}}</ul>
+  <p><a class="button" href="/app/">Launch a session</a></p>
+  {{else}}<p class="empty">You don't have access to any site yet. Ask for an app below; the site's admins decide.</p>{{end}}
+</section>
+
+{{with .Tiles}}
+<section>
+  <h2>Sites you look after</h2>
+  <p class="hint">What Public Pool sessions use at each, against what its nodes hold. Open one to set its apps and sizes, networks, limits and who may use it.</p>
+  <ul class="tiles">
+    {{range .}}
+    <li>{{if eq .Site.State "active"}}<a class="tile" href="/sites/{{.Site.Name}}">{{else}}<div class="tile off">{{end}}
+      <div class="tile-head"><strong>{{.Site.Name}}</strong> <span class="state {{.Site.State}}">{{.Site.State}}</span> <span class="phase {{.Health}}">{{.Health}}</span></div>
+      <div class="gauges">{{range .Gauges}}{{template "gauge" .}}{{end}}</div>
+      <div class="tile-foot hint">{{if .Nodes}}{{.Nodes}} ready node{{if ne .Nodes 1}}s{{end}}{{else}}nodes not reported{{end}}{{with .Site.Contacts}} · {{join . ", "}}{{end}}</div>
+    {{if eq .Site.State "active"}}</a>{{else}}</div>{{end}}</li>
+    {{end}}
+  </ul>
+</section>
+{{end}}
+
+<section id="ask">
+  <h2>Ask for an app</h2>
+  <p class="hint">Each site's admins approve who may launch what, and at which size.</p>
+  {{with .Askable}}
+  <form method="post" action="/my/access-requests" class="inline">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <label>App, size and site
+      <select name="want" required>{{range .}}{{$site := .Site}}<optgroup label="{{.Site}}">{{range .Options}}<option value="{{.Value $site}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}</select>
+    </label>
+    <label class="grow">Note for the site's admins (optional) <input name="note" maxlength="500" placeholder="what you'd use it for"></label>
+    <button type="submit">Ask</button>
+  </form>
+  {{else}}<p class="empty">There's nothing more to ask for: no site offers an app that you can't launch already or haven't asked for.</p>{{end}}
+  {{with .AccessRequests}}
+  <details class="history">
+    <summary>Your access requests <span class="hint">({{len .}})</span></summary>
+    <table>
+      <tr><th>App</th><th>Site</th><th>Status</th><th>Asked</th></tr>
+      {{range .}}<tr><td>{{template "asked-for" .}}</td><td><strong>{{.Site}}</strong></td><td><span class="state {{.State}}">{{.State}}</span> {{if eq .State "pending"}}<span class="hint">waiting for a site admin</span>{{else}}{{with .DecidedBy}}<span class="hint">by {{.}}</span>{{end}}{{with .DecisionNote}} <span class="hint">· {{.}}</span>{{end}}{{end}}</td><td title="{{ts .RequestedAt}}">{{ago .RequestedAt}}</td></tr>{{end}}
+    </table>
+  </details>
+  {{end}}
+</section>
+
+{{if not .Sites}}<p class="hint">To add a cluster of your own, <a href="/my?tab=requests">ask to host a site</a>.</p>{{end}}
+
+{{else}}
+{{with .AdminWaiting}}
+<section>
+  <h2>Asking to use your sites</h2>
+  <table>
+    <tr><th>Who</th><th>Wants</th><th>Site</th><th>Note</th><th>Asked</th><th></th></tr>
+    {{range .}}
+    <tr>
+      <td title="{{.Sub}}">{{.Display}}</td>
+      <td>{{template "asked-for" .}}</td>
+      <td><a href="/sites/{{.Site}}">{{.Site}}</a></td>
+      <td>{{.Note}}</td>
+      <td title="{{ts .RequestedAt}}">{{ago .RequestedAt}}</td>
+      <td>
+        <form method="post" action="/access-requests/{{.ID}}/approve" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="/my?tab=requests"><button type="submit">Approve</button></form>
+        <form method="post" action="/access-requests/{{.ID}}/decline" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="/my?tab=requests"><button type="submit" class="secondary">Decline</button></form>
+      </td>
+    </tr>
+    {{end}}
+  </table>
+</section>
+{{end}}
+{{range .Invitations}}
+<section class="invite-card">
+  <h2>You're invited to join as <em>{{.SiteName}}</em></h2>
+  <p class="hint">Good {{until .ExpiresAt}}{{with .Note}} · {{.}}{{end}}</p>
+  <ol class="steps">
+    <li>Put these lines in your chart values file and install the chart with <code>role: site</code>:
+      <pre>{{.Values}}</pre></li>
+    <li>The agent checks the cluster, then prints a code in its log:
+      <pre>kubectl -n &lt;namespace&gt; logs deploy/&lt;release&gt;-public-pool-agent | grep code</pre></li>
+    <li>Open <a href="{{$.Data.JoinURL}}">{{$.Data.JoinURL}}</a> and enter the code. You'll see the cluster's details before you confirm.</li>
+    <li>A pool operator approves it, and the agent finishes joining on its own.</li>
+  </ol>
+</section>
+{{end}}
+
+<section>
+  <h2>Requests</h2>
+  {{with .Requests}}
+  <table>
+    <tr><th></th><th>Site</th><th>Status</th><th>Asked</th></tr>
+    {{range .}}{{template "my-request" .}}{{end}}
+  </table>
+  {{else}}<p class="empty">No active requests.</p>{{end}}
+  {{with .Past}}
+  <details class="history">
+    <summary>Past requests <span class="hint">({{len .}})</span></summary>
+    <table>
+      <tr><th></th><th>Site</th><th>Status</th><th>Asked</th></tr>
+      {{range .}}{{template "my-request" .}}{{end}}
+    </table>
+  </details>
+  {{end}}
+</section>
+
+<section>
+  <h2>Ask to host a site</h2>
+  <form method="post" action="/my/hosting-requests" class="inline">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <label>Site name <input name="site" required pattern="[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?" placeholder="uni-gpu1" autocomplete="off"></label>
+    <label class="grow">Organization <input name="organization" maxlength="200"></label>
+    <label class="grow">What you'd share (optional) <input name="note" maxlength="1000" placeholder="8 cores, 32 GB, one GPU"></label>
+    <button type="submit">Ask to host</button>
+  </form>
+  <p class="hint">A pool operator reviews it. If they agree, your invitation appears on this tab.</p>
+</section>
+{{end}}
+
+<details class="account">
+  <summary>Your account</summary>
+  <p>Signed in as {{$sess.Display}}. Subject (for <code>engine.hub.bootstrapOperators</code>, or an invitation by subject): <code>{{$sess.Sub}}</code></p>
+</details>
+{{end}}
+{{end}}
+
+{{define "my-request"}}
+{{if .Join}}{{with .Join}}
+<tr>
+  <td><span class="kind invited">Cluster</span></td>
+  <td><strong>{{.SiteName}}</strong></td>
+  <td><span class="state {{.State}}">{{.State}}</span> {{if eq .State "pending"}}<span class="hint">waiting for a pool operator to approve it</span>{{else}}{{with .DecidedBy}}<span class="hint">by {{.}}</span>{{end}}{{with .Note}} <span class="hint">· {{.}}</span>{{end}}{{end}}</td>
+  <td title="{{ts .RequestedAt}}">{{ago .RequestedAt}}</td>
+</tr>
+{{end}}{{else}}{{with .Hosting}}
+<tr>
+  <td><span class="kind request">Request</span></td>
+  <td><strong>{{.SiteName}}</strong></td>
+  <td><span class="state {{.State}}">{{.State}}</span> {{if eq .State "pending"}}<span class="hint">waiting for a pool operator</span>{{else}}{{with .DecidedBy}}<span class="hint">by {{.}}</span>{{end}}{{with .DecisionNote}} <span class="hint">· {{.}}</span>{{end}}{{end}}</td>
+  <td title="{{ts .RequestedAt}}">{{ago .RequestedAt}}</td>
+</tr>
+{{end}}{{end}}
+{{end}}

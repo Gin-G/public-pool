@@ -13,7 +13,8 @@ platform.dns.externalDNS.sessionRecords, DNSEndpoints in its own namespace,
 fenced to its sites' records (hub/dns-records.yaml, ADR-0029 §6).
 Work orders are signed with the hub's key in OpenBao (ADR-0023); the hub signs
 in to OpenBao with a projected ServiceAccount token (audience openbao.tokenAudience).
-TODO: PodDisruptionBudget when engine.hub.replicas > 1.
+Replicas reach the site tunnels that others hold over the peers listener
+(:8083, mutual TLS between hub pods; not in the Service, ADR-0038).
 */ -}}
 {{- if include "public-pool.isHub" . }}
 {{- $v := .Values }}
@@ -55,6 +56,7 @@ metadata:
 data:
   hub.yaml: |
     {{- toYaml $cfg | nindent 4 }}
+{{- include "public-pool.hubPDB" (dict "root" . "name" $name "component" "hub") }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -90,6 +92,7 @@ spec:
         {{- include "public-pool.podSecurityContext" . | nindent 8 }}
         fsGroup: 65532   # the image's group: reads the secret files (mode 0440), nobody else
       {{- include "public-pool.scheduling" (dict "root" . "component" "hub") | nindent 6 }}
+      {{- include "public-pool.spread" (dict "root" . "component" "hub") | nindent 6 }}
       containers:
         - name: hub
           image: {{ include "public-pool.image" (dict "img" $v.images.hub "root" .) }}
@@ -104,18 +107,21 @@ spec:
           env:
             - name: POD_NAMESPACE
               valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+            - name: POD_IP   # where the other replicas reach this one (ADR-0038)
+              valueFrom: { fieldRef: { fieldPath: status.podIP } }
             # Secrets are files, not environment variables (ADR-0028 §6).
-            - { name: RP_DATABASE_URI_FILE, value: /etc/public-pool/secrets/database/uri }
-            - { name: RP_OIDC_CLIENT_ID_FILE, value: /etc/public-pool/secrets/oidc/client-id }
-            - { name: RP_OIDC_CLIENT_SECRET_FILE, value: /etc/public-pool/secrets/oidc/client-secret }
+            - { name: PP_DATABASE_URI_FILE, value: /etc/public-pool/secrets/database/uri }
+            - { name: PP_OIDC_CLIENT_ID_FILE, value: /etc/public-pool/secrets/oidc/client-id }
+            - { name: PP_OIDC_CLIENT_SECRET_FILE, value: /etc/public-pool/secrets/oidc/client-secret }
             {{- if and $v.engine.hub.email.enabled $v.engine.hub.email.existingSecret }}
-            - { name: RP_SMTP_USERNAME_FILE, value: /etc/public-pool/secrets/smtp/username }
-            - { name: RP_SMTP_PASSWORD_FILE, value: /etc/public-pool/secrets/smtp/password }
+            - { name: PP_SMTP_USERNAME_FILE, value: /etc/public-pool/secrets/smtp/username }
+            - { name: PP_SMTP_PASSWORD_FILE, value: /etc/public-pool/secrets/smtp/password }
             {{- end }}
           ports:
             - { name: public, containerPort: 8080 }
             - { name: agent, containerPort: 8081 }
             - { name: internal, containerPort: 8082 }
+            - { name: peers, containerPort: 8083 }
             - { name: metrics, containerPort: 9090 }
           readinessProbe:
             httpGet: { path: /readyz, port: internal }

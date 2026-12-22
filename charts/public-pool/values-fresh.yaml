@@ -1,7 +1,7 @@
 # values-fresh.yaml: overlay for a BRAND-NEW cluster that has none of the
 # usual platform pieces. Layer it on top of a role profile:
 #
-#   helm upgrade --install rp charts/public-pool -n public-pool \
+#   helm upgrade --install pp charts/public-pool -n public-pool \
 #     -f charts/public-pool/examples/fresh-kind.yaml \
 #     -f charts/public-pool/values-fresh.yaml
 #

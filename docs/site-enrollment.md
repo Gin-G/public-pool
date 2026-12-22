@@ -1,12 +1,10 @@
 # Site enrollment
 
-> Status: **Implemented** (Phase 1, [ADR-0014](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0014-site-admin-sign-in.md)):
-> sign-in for everyone in the hub console, hosting requests, invitations
-> addressed to a person, device codes confirmed at `/join`, and operator
-> approval. Not yet: access tokens and DPoP on every call, rotation,
-> suspension, revocation, leaving, the operator CLI, and MFA enforcement (it
-> arrives with the CILogon integration). Try it on the local k3s:
-> [deploy/k3s-local/README.md](https://github.com/Gin-G/public-pool-src/blob/main/deploy/k3s-local/README.md).
+> Status: built: sign-in for everyone in the hub console, hosting requests, invitations
+> addressed to a person, device codes confirmed at `/join`, operator approval,
+> signed requests, key rotation, maintenance windows, and removal. Not yet:
+> leaving from the cluster side, the operator CLI, `Lost` sites, recovery
+> statements, and the hub checking for MFA.
 
 ## Invariants
 
@@ -14,7 +12,7 @@
    The cluster gets a short code; a signed-in person with an unused invitation
    for that site name confirms it in the hub console. Nothing an operator sees
    exists before that. One exception: the hub's own cluster (`role: hub+site`)
-   needs no invitation or code (see below, ADR-0015); it still needs approval.
+   needs no invitation or code (see below); it still needs approval.
 2. **Explicit approval, always.** Every join request stays `Pending` until a
    pool operator approves it. There is **no auto-enrollment and no
    auto-approve**, in any mode: not for `hub+site`, not in CI, not for
@@ -32,11 +30,10 @@
 ## Sign-in
 
 The hub console is the one place for this, behind OIDC sign-in only
-(authorization code + PKCE): CILogon in production, Dex locally. No LDAP,
-SAML, or local passwords at the hub; CILogon fronts institutional IdPs.
-Operators, site admins, and researchers all use the same identity provider.
-MFA enforcement (REFEDS MFA in the ID token) comes with the CILogon
-integration. Operator actions and confirming a cluster need a sign-in from the
+(authorization code + PKCE), with any OIDC provider the operator chooses
+(`publicPool.auth.issuer`). There is no LDAP, SAML, or local password at the
+hub; a provider that speaks OIDC can front those. Operators, site admins, and
+users all use the same provider. MFA is the provider's to enforce. Operator actions and confirming a cluster need a sign-in from the
 last 15 minutes.
 
 Who may sign in is `engine.hub.signIn`:
@@ -44,7 +41,7 @@ Who may sign in is `engine.hub.signIn`:
 | Setting | Who gets in |
 |---|---|
 | `invited` (default) | Pool operators; people with an open invitation (an invitation by email lets in the person whose **verified** email matches); site contacts; people whose confirmed cluster is waiting for approval. Anyone else the identity provider authenticates sees "Not invited to this hub", with the email and subject to give the operator. Losing every reason to be there (say, the invitation is revoked) ends the session on the next page load. While the hub has **no operators**, everyone may sign in, so the first operator can read their subject. |
-| `open` | Anyone the identity provider authenticates, e.g. for a public "ask to host a site" link (ADR-0013 4C). |
+| `open` | Anyone the identity provider authenticates, e.g. for a public "ask to host a site" link. |
 
 **Invitation emails.** With `engine.hub.email.enabled`, the hub emails each
 invitation over SMTP ("You're invited to join *Example Public Pool* as site
@@ -87,7 +84,7 @@ sequenceDiagram
   participant Hub as Hub console
   actor Op as Pool operator
   participant Ag as Site agent
-  Adm->>Hub: sign in, ask to host "uni-hpc1"
+  Adm->>Hub: sign in, ask to host "alpha"
   Op->>Hub: approve hosting request (or invite Adm directly)
   Hub-->>Adm: invitation + values, under My sites
   Adm->>Ag: install chart role=site with those values
@@ -103,7 +100,7 @@ sequenceDiagram
     Ag->>Hub: getDeviceEnrollment / getEnrollmentStatus (DPoP)
   end
   Hub-->>Ag: Approved: site credential
-  Ag->>Hub: publishOffer, publishResources(datasets)
+  Ag->>Hub: publishOffer
 ```
 
 **The code.** Eight letters from the RFC 8628 alphabet (`BCDFGHJKLMNPQRSTVWXZ`,
@@ -112,10 +109,9 @@ dashes ignored when typed. It is single use, lasts 10 minutes, and only a hash
 is stored. When it runs out, the agent asks for a new one with the same key
 and logs it. A new code for a key closes the previous one. Code lookups and
 confirmations share one rate limit per person (10, then one a minute), and a
-code paired with the wrong invitation gets the same answer as a wrong code
-(ADR-0028 §6); requests for codes are rate-limited per source
+code paired with the wrong invitation gets the same answer as a wrong code; requests for codes are rate-limited per source
 network (an IPv4 address or an IPv6 /56), with at most 3 open codes per
-network and a hub-wide cap (ADR-0027). Each person may have at most 2 clusters
+network and a hub-wide cap. Each person may have at most 2 clusters
 waiting for approval, and confirm at most 5 a day; the invitation and the
 code are both used up by the confirmation.
 
@@ -127,15 +123,15 @@ They can only confirm with one of their own unused invitations for that site
 name. Someone else entering the code sees the cluster but can't confirm it.
 
 **What the operator sees.** The join request names who confirmed it
-("confirmed by `jane@university.edu`"), plus everything above and the key
+("confirmed by `jane@example.org`"), plus everything above and the key
 fingerprint. Approving activates the site and makes that person its contact.
 
 **Proof of possession.** Every agent request carries a DPoP proof
 (RFC 9449): a short JWT signed with the agent's key, bound to the method, URL,
 and time (±60 s), with a single-use `jti`. `startDeviceEnrollment` also
 requires the proof's key to be the one being registered, and the polling
-operations answer only that key (anyone else gets 404). ADR-0012's access
-tokens will add a token next to the same proof.
+operations answer only that key (anyone else gets 404). There is no bearer token
+to steal.
 
 **Expiry.** A pending join request expires with its invitation. Approving an
 expired one is refused; the operator issues a new invitation.
@@ -147,7 +143,7 @@ have a new invitation.
 ### The hub's own cluster (`hub+site`)
 
 With `role: hub+site`, the hub's cluster is a site too, and it skips the
-invitation and the code ([ADR-0015](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0015-hub-local-site.md)): the agent
+invitation and the code: the agent
 writes its key fingerprint to a Secret (`<release>-public-pool-local-site`)
 that the hub mounts read-only, then calls `requestLocalEnrollment` signed with
 that key. The hub accepts only a key matching that fingerprint and its own
@@ -157,22 +153,19 @@ can write Secrets in the hub's namespace could plant a fingerprint, and they
 control the hub already.
 
 `engine.site.localJoin: false` makes the hub's cluster join like any other
-site. `deploy/k3s-local/hub-e2e.py` tests both ways.
+site.
 
 ## Credentials
 
-- **Site credential** ([ADR-0012](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0012-credential-lifecycle.md)): the
-  agent's private key never leaves the cluster. The agent exchanges a JWT
-  signed with it for a **15-minute access token** bound to the key
-  (`issueSiteAccessToken`), and every call carries that token plus a DPoP proof
-  signed by the key. A token copied from a log is useless on its own. Bound to
-  the site ID, and every engine call checks `site == credential.site`
-  ([authz matrix](https://github.com/Gin-G/public-pool-src/blob/main/docs/security/authz-matrix.md)).
+- **Site key**: an
+  Ed25519 key in the site's OpenBao, which never lets it out. The agent signs
+  every request to the hub with it (a DPoP proof), and every engine call checks
+  that the site in the request is the key's own.
 - **Recovery key pin**: the fingerprint of the operator's offline recovery key,
   from `engine.site.hubTrust.recoveryKeyFingerprint` (shown with the
   invitation under My sites) or, if that is empty, from the hub's answer when
-  the agent first asks for a code. Lets the site accept an emergency revocation of
-  the hub's signing keys even if the hub itself is compromised.
+  the agent first asks for a code. **(design)** It will let the site accept an emergency
+  revocation of the hub's signing keys even if the hub itself is compromised.
 - **Hub signing keys**: the public keys used to verify work orders (also served
   by `getSigningKeys`). The agent pins the set it received at approval and
   accepts changes only through the rotation protocol below.
@@ -181,13 +174,12 @@ site. `deploy/k3s-local/hub-e2e.py` tests both ways.
 
 | What | How |
 |---|---|
-| Site access token | Re-issued automatically every 15 minutes (hard max 1h). |
-| Site keypair/credential | `rotateSiteCredential`, **automatically every 7 days** (`engine.site.keyRotationPeriod`, hard max 30d): the agent generates a new keypair and sends the new public key signed with the old key. The old key stays valid for a 1h overlap. Two holders of one key, or a rotation from a retired key, **freezes the site** (re-invite needed). An agent offline longer than its key lifetime must be re-invited. |
-| Hub signing key | **Automatically every 30 days.** The hub publishes the next key 7 days ahead, alongside the current one (`getSigningKeys`), signed by the current key. Agents add it to their pinned set. After an overlap window, the hub signs with the new key and retires the old one. A site can refuse to trust a new key and stay on the old one until the old key expires; it then stops accepting orders. |
-| Hub TLS CA | Same pattern: the next CA is announced in advance through an authenticated channel. |
-| Emergency (hub compromise) | The operator signs a recovery statement with the **offline recovery key**: revoke the compromised signing keys, trust a new one. Sites verify it against their pinned fingerprint and drop the revoked keys immediately. See [ADR-0012](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0012-credential-lifecycle.md). |
+| Site key | **Automatically, weekly** (`openbao.keyRotationPeriod`): OpenBao rotates it, and the agent registers the new version with proofs signed by both the old and the new key. The old one keeps working for 10 minutes. **(design)** Freezing a site when two agents sign as it. |
+| Hub signing key | **Automatically, weekly**: OpenBao rotates it, and each new version is endorsed by the one before. A site trusts a new key 7 days after first seeing it, and meanwhile gets orders signed with the key it trusts. |
+| Hub TLS CA | Change `engine.site.hubCABundleRef` at each site before the hub changes its certificate. |
+| Emergency (hub compromise) | Revoke the hub's OpenBao role and re-enroll the sites. **(design)** A recovery statement signed with the offline recovery key. |
 
-## Maintenance, cordon, drain, remove ([ADR-0024](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0024-site-lifecycle-and-maintenance.md))
+## Maintenance, cordon, drain, remove
 
 Pool operators (any site) and a site's admins (their own site) do these from
 the **Maintenance** tab on the site's page in the hub console. Each needs a
@@ -242,7 +234,6 @@ sequenceDiagram
   Adm->>Ag: public-pool-agent leave (proposed subcommand)
   Ag->>Hub: publishOffer(draining)
   Ag->>Ag: wait for sessions to end, or stop them after --grace
-  Ag->>Hub: publishResources(datasets=[]) — unregister catalog
   Ag->>Hub: leavePool()
   Hub-->>Ag: OK — credential invalidated, site marked left
   Ag->>Ag: delete credentialSecret
@@ -254,7 +245,7 @@ can't report back).
 
 ## Vanished sites
 
-Codespaces sites (Phase 2) disappear without leaving. The hub handles this
+Codespaces and home machines disappear without leaving. The hub handles this
 with `engine.hub.siteLostAfter` (default 10m). Only `Unreachable` (no
 heartbeat for 3 minutes) is built; `Lost` and the retention step are
 **(design)**. Until then, an operator or site admin removes a site that's gone
@@ -281,6 +272,6 @@ it never left. Lost sessions are reconciled against what the agent reports.
 | Credential Secret lost (e.g. a new Codespace, a reinstalled cluster) | New invitation, the site admin confirms the new code, **and** approval. TODO: show the operator "rejoin of `<name>`" with the previous key fingerprint and cluster ID. |
 | Site was removed (left) or revoked | New invitation, confirmation, and approval. The name is reused; settings are kept unless an operator deleted the site. |
 
-TODO (Phase 2): whether Codespaces sites should use a distinct name per
+TODO: whether Codespaces sites should use a distinct name per
 codespace (simple, many records) or reuse a name (needs the rejoin path above
 every time).

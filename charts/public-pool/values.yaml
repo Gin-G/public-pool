@@ -1,4 +1,4 @@
-# public-pool Helm chart values (Phase 0 DRAFT)
+# public-pool Helm chart values (docs/chart-values.md)
 #
 # Every key is documented in docs/chart-values.md. Comments use the helm-docs
 # "# --" convention so that file can be generated.
@@ -41,7 +41,7 @@ namespaces:
   # -- Namespace for hub and agent components. Defaults to the release namespace.
   system: ""
   # -- Prefix for per-user/per-project session namespaces created by the agent.
-  sessionPrefix: "rp-s-"
+  sessionPrefix: "pp-s-"
   # -- Labels added to session namespaces (e.g. for site policy selection).
   sessionLabels: {}
 
@@ -49,7 +49,7 @@ namespaces:
 images:
   # -- Hub engine API (Go): enrollment, registry, placement, work orders, tunnel.
   hub:        { repository: ghcr.io/gin-g/public-pool-hub,        tag: "", digest: "", pullPolicy: IfNotPresent }
-  # -- Hub product services (Python/FastAPI): auth, datasets, sessions, environments.
+  # -- Hub product services (Python/FastAPI): the launch pages and the sessions API.
   services:   { repository: ghcr.io/gin-g/public-pool-services,   tag: "", digest: "", pullPolicy: IfNotPresent }
   # -- Portal web UI.
   portal:     { repository: ghcr.io/gin-g/public-pool-portal,     tag: "", digest: "", pullPolicy: IfNotPresent }
@@ -93,7 +93,7 @@ openbao:
   keyRotationPeriod: 168h
   bundled:
     # -- REQUIRED for mode=bundled: a Secret you create with key `key` holding 32 random bytes, OpenBao's static unseal key:
-    # `kubectl -n <ns> create secret generic rp-openbao-unseal --from-file=key=<(openssl rand 32)`. Anyone who can read this
+    # `kubectl -n <ns> create secret generic pp-openbao-unseal --from-file=key=<(openssl rand 32)`. Anyone who can read this
     # Secret and OpenBao's volume can decrypt its storage; for production prefer mode=external with an HSM or cloud KMS seal.
     unsealKeySecret: ""
     storage:
@@ -102,12 +102,13 @@ openbao:
     resources: {}
 
 ###############################################################################
-# engine: generic pool-of-clusters machinery (reusable, no research concepts)
+# engine: generic pool-of-clusters machinery (reusable, no product concepts)
 ###############################################################################
 engine:
   hub:
     # -- Public HTTPS URL of the hub (portal + API). Required when role includes hub.
     publicURL: ""
+    # -- Replicas of the hub and of its launch pages. With 2 or more, losing one costs a reconnect of a few seconds, not an outage (ADR-0038); the hub still depends on its database and OpenBao.
     replicas: 1
     database:
       # -- `external` (recommended; bring your own Postgres) or `bundled` (needs dependencies.postgres.install). See ADR-0011.
@@ -123,7 +124,7 @@ engine:
     signing:
       # The work-order signing key is an OpenBao Transit key (see `openbao` above; ADR-0023): non-exportable,
       # rotated by OpenBao, every new version endorsed by the one before so sites follow it. Orders live 5 minutes.
-      # -- ConfigMap with the PUBLIC half of the offline recovery key (`public-pool recovery-key init`). Required for hub roles. The private half never goes on the cluster.
+      # -- ConfigMap with the PUBLIC half of the offline recovery key (an Ed25519 key you make with openssl; docs/quickstart.md step 3). Required for hub roles. The private half never goes on the cluster.
       recoveryPublicKeyRef: { name: "", key: "recovery.pub" }
     # -- How recent a sign-in must be for operator actions (invite, approve, reject, revoke) and for confirming a cluster. When it's older, the hub asks the identity provider to re-authenticate only if its own login is older than this (usually no prompt), and forces a fresh login if the provider ignores that. 1m to 8h.
     freshLogin: 15m
@@ -183,7 +184,7 @@ engine:
     # invitation. Role hub+site: empty uses the hub's own issuer and client ID.
     trust:
       oidc:
-        # -- Identity providers whose sign-ins this site accepts, e.g. [https://cilogon.org].
+        # -- Identity providers whose sign-ins this site accepts, e.g. [https://idp.example.org].
         issuers: []
         # -- The hub's OIDC client ID(s).
         audiences: []
@@ -330,8 +331,8 @@ platform:
       dns:
         namespace: kube-system
         podLabels: { k8s-app: kube-dns }
-      # -- Networks every session at this site may reach, set by the site admin, e.g. HPC login nodes:
-      # `- { name: hpc-login, cidr: 10.20.0.0/24, ports: [{ port: 22 }] }`. Private ranges may be listed; ranges
+      # -- Networks every session at this site may reach, set by the site admin, e.g. a build server:
+      # `- { name: build-server, cidr: 10.20.0.0/24, ports: [{ port: 22 }] }`. Private ranges may be listed; ranges
       # containing this cluster's own addresses, loopback, link-local or multicast are refused. No ports: all ports.
       allowedNetworks: []
       # -- Ranges this site's admins may open from the hub console (per site). Empty: the hub may open nothing. The agent re-checks every entry.
@@ -385,19 +386,19 @@ dependencies:
   postgres:    { install: false, operator: cnpg }
 
 ###############################################################################
-# publicPool: research-specific product features
+# publicPool: product features (sessions, identity mapping)
 ###############################################################################
 publicPool:
   auth:
-    # -- `cilogon` (default) or `oidc` (generic OIDC; used for CI with a test IdP).
-    provider: cilogon
-    # -- OIDC issuer URL. Empty with provider=cilogon → CILogon default. TODO(verify) issuer URL.
+    # -- `oidc` (default): any OpenID Connect provider, named by `issuer`. `cilogon`: shorthand for CILogon's issuer (ADR-0036).
+    provider: oidc
+    # -- Your provider's issuer URL, e.g. https://idp.example.org. Required with provider=oidc when role includes hub.
     issuer: ""
     # -- Secret with `client-id` and `client-secret`.
     existingSecret: ""
-    # -- Prefer/limit to the ACCESS IdP at CILogon. TODO(verify) mechanism (idphint / selected IdP).
-    accessIdP: true
-    # -- Extra IdP entity IDs to allow. Empty → only ACCESS when accessIdP=true.
+    # -- (design: not read yet) With provider=cilogon, prefer the ACCESS identity provider.
+    accessIdP: false
+    # -- (design: not read yet) Identity provider entity IDs to allow, for a provider that fronts several.
     allowedIdPs: []
     # -- Portal login lifetime (absolute; hard max 12h).
     sessionLifetime: 8h
@@ -407,13 +408,11 @@ publicPool:
     operatorFreshLogin: 15m
 
   identityMapping:
-    # -- `static` (default): a map you maintain from pool subjects to your site's real POSIX accounts. `allocate`: no map to edit; each person the hub lets launch here gets their own uid (and a group with the same gid) from `allocate.uidStart`-`uidEnd` on their first launch, kept for good in a ConfigMap in the system namespace. For sites without POSIX accounts for their users. `ldap`, `accountAPI`: not implemented yet. ADR-0004, docs/identity-mapping.md §4.5.
+    # -- `static` (default): a map you maintain from pool subjects to your site's real POSIX accounts. `allocate`: no map to edit; each person the hub lets launch here gets their own uid (and a group with the same gid) from `allocate.uidStart`-`uidEnd` on their first launch, kept for good in a ConfigMap in the system namespace. For sites without POSIX accounts for their users. ADR-0004, docs/identity-mapping.md §4.3.
     provider: static
     uidFloor: 1000
     cacheTTL: 5m
     allowSharedUID: false
-    # -- Global switch for writable dataset mounts. A dataset is writable only if this is true AND its mount.readOnly is false.
-    writeAllowed: false
     static:
       # -- ConfigMap (or Secret, with kind) holding the StaticIdentityMap. See examples/identity-map.yaml.
       ref: { kind: ConfigMap, name: "", key: map.yaml }
@@ -424,33 +423,6 @@ publicPool:
       uidEnd: 299999
       # -- ConfigMap holding the allocations. Empty: `<release fullname>-identity-allocations`. Deleting it reassigns uids: files people wrote on persistent storage would then belong to someone else.
       configMap: ""
-    ldap: {}         # TODO(ADR-0004)
-    accountAPI: {}   # TODO(ADR-0004)
-    # -- Optional shared identity for unmapped users, public datasets only. Off by default. identity-mapping §7.1.
-    publicIdentity: { enabled: false, uid: null, gid: null }
-
-  # -- This site's dataset catalog. Metadata goes to the hub; `mount` never leaves the site. Schema: docs/datasets.md.
-  datasets: []
-  # - id: sample-era5-subset
-  #   title: "ERA5 subset (sample)"
-  #   description: ""
-  #   size: 20Gi
-  #   access: { rule: public }               # public | group   (project: reserved, see ADR-0005)
-  #   # access: { rule: group, group: era5-readers }
-  #   externalRecord: ""                     # optional CKAN/STAC URL
-  #   sentinel: README.txt                   # preflight stats this path
-  #   expectOwnerUID: null                   # optional: preflight checks owner of sentinel (catches NFSv4 idmap → 65534)
-  #   mount:
-  #     type: nfs                            # nfs | cephfs | s3 | pvc | hostPath
-  #     readOnly: true
-  #     mountPath: ""                        # default /data/<id>
-  #     nfs: { server: "", path: "" }        # mount options come from node config (not settable here)
-  #     # cephfs: { pvcName: "" }            # via an existing CSI-backed PVC
-  #     # s3: { endpoint: "", bucket: "", credentialsSecretRef: {} }   # TODO(ADR-0008) driver choice
-  #     # pvc: { claimName: "" }             # existing PVC; the agent clones a matching PV/PVC per session namespace
-  #     # hostPath: { path: "" }             # rendered as a chart-owned PersistentVolume + per-session PVC, so session
-  #     #                                    # pods stay Pod Security "restricted" (which forbids hostPath volumes).
-  #     #                                    # Creates a cluster-scoped PV: listing a hostPath dataset is the opt-in.
 
   sessions:
     # -- Kinds of session this site's agent runs (ADR-0016, ADR-0034): `codeServer` (VS Code in the browser), `terminal` (a web shell, ttyd), `desktop` (a Linux desktop in the browser, noVNC), `jupyterlab`, and `web` (any image that serves HTTP on the port its template names). Templates of other kinds don't run here.
@@ -499,18 +471,8 @@ publicPool:
     # -- Pod Security Standards level label for session namespaces. Only `restricted` (ADR-0026): the agent's admission fence refuses anything else.
     podSecurityLevel: restricted
 
-  environments:
-    # -- Allow users' environment profiles to choose a base image.
-    allowUserImages: true
-    # -- Registries user images may come from (prefix match). Images must be referenced by digest.
-    allowedRegistries: [ghcr.io, docker.io, quay.io]
-    # -- Rewrite user image registries onto this mirror (e.g. Harbor proxy cache).
-    registryMirror: ""
-    # -- Allow dotfiles repos and install commands.
-    allowDotfiles: true
-
   pilotMetrics:
-    # -- Record pilot metrics (install→first-session time, sessions, failures). public-pool-src/docs/pilot-log.md.
+    # -- Record pilot metrics (install→first-session time, sessions, failures).
     enabled: true
 
 ###############################################################################

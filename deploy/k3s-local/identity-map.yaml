@@ -1,0 +1,26 @@
+# Identity map for the local test clusters (k3s-local, kind-local): the Dex
+# test users (deploy/k3s-local/dex.yaml) mapped to POSIX accounts, so they can
+# launch sessions on the local site (ADR-0016). Subjects are Dex's encoding of
+# the static users' IDs. Development only.
+apiVersion: public-pool.io/v1alpha1
+kind: StaticIdentityMap
+version: "k3s-local-1"
+uidFloor: 1000
+users:
+  - sub: "Cg1wcC1vcGVyYXRvci0xEgVsb2NhbA"       # operator@example.org
+    username: operator
+    uid: 20001
+    gid: 20001
+  - sub: "Cg9wcC1yZXNlYXJjaGVyLTESBWxvY2Fs"     # researcher@example.org
+    username: researcher
+    uid: 20002
+    gid: 20002
+  - sub: "preflight"                            # preflight-only identity (docs/preflight.md)
+    preflight: true
+    username: pp-preflight
+    uid: 20999
+    gid: 20999
+groups:
+  - { name: operator,     gid: 20001 }
+  - { name: researcher,   gid: 20002 }
+  - { name: pp-preflight, gid: 20999 }

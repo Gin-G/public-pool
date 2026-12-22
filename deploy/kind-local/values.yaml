@@ -1,0 +1,35 @@
+# Overrides on top of deploy/k3s-local/values.yaml for the throwaway kind
+# cluster (deploy/kind-local/e2e.sh): other host names, images loaded straight
+# into the node, and Traefik installed by e2e.sh (namespace traefik).
+# NetworkPolicy is on, as every site needs (ADR-0026): kind's kindnet enforces
+# it, and preflight checks that (PF-NETPOL-ENFORCED).
+global:
+  baseDomain: kind.localhost
+images:
+  hub:   { repository: localhost/public-pool-hub,   tag: e2e, pullPolicy: Never }
+  agent: { repository: localhost/public-pool-agent, tag: e2e, pullPolicy: Never }
+  services: { repository: localhost/public-pool-services, tag: e2e, pullPolicy: Never }
+  desktop: { repository: localhost/public-pool-desktop, tag: e2e, pullPolicy: Never }
+engine:
+  hub:
+    publicURL: https://pool.kind.localhost
+    replicas: 2   # the test kills the one that holds the tunnel (ADR-0038)
+  site:
+    hubURL: https://pool-agents.kind.localhost
+publicPool:
+  auth:
+    issuer: https://dex.kind.localhost
+platform:
+  networkPolicy:
+    enabled: true
+    components:
+      ingressController: { namespace: traefik, podLabels: { app.kubernetes.io/name: traefik } }
+      # TODO(verify): whether kindnet lets the hub and agent reach the API
+      # server through an ipBlock; this test isn't about their egress.
+      restrictEgress: false
+
+# Keys live in a bundled OpenBao (ADR-0023). Create its unseal key first:
+#   kubectl -n public-pool create secret generic pp-openbao-unseal --from-file=key=<(openssl rand 32)
+openbao:
+  bundled:
+    unsealKeySecret: pp-openbao-unseal

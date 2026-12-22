@@ -1,7 +1,7 @@
 # OpenBao: where the signing keys live
 
 Public Pool keeps every signing key in [OpenBao](https://openbao.org)
-Transit ([ADR-0023](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0023-security-hardening.md)):
+Transit:
 
 - **The hub's work-order key** signs every order the hub sends to a site.
 - **Each site's agent key** signs every request the agent makes to the hub.
@@ -25,14 +25,14 @@ OpenBao is required for every role: `hub`, `site` and `hub+site`.
 Create the unseal key once, then install:
 
 ```bash
-kubectl -n public-pool create secret generic rp-openbao-unseal \
+kubectl -n public-pool create secret generic pp-openbao-unseal \
   --from-file=key=<(openssl rand 32)
 ```
 
 ```yaml
 openbao:
   bundled:
-    unsealKeySecret: rp-openbao-unseal
+    unsealKeySecret: pp-openbao-unseal
 ```
 
 The chart runs a single-replica OpenBao StatefulSet in the system namespace:
@@ -113,7 +113,7 @@ bao write auth/jwt-mysite/config oidc_discovery_url="<issuer>"          # public
 # 4. A role for the agent's ServiceAccount, with tokens for audience "openbao".
 bao write auth/jwt-mysite/role/public-pool-mysite \
   role_type=jwt user_claim=sub bound_audiences=openbao \
-  bound_subject=system:serviceaccount:public-pool:rp-public-pool-agent \
+  bound_subject=system:serviceaccount:public-pool:pp-public-pool-agent \
   token_policies=public-pool-mysite token_ttl=1h token_max_ttl=1h
 ```
 
@@ -131,7 +131,7 @@ someone could turn `exportable` on, and once on it can't be turned off.
   2 versions, with endorsements along the newest 8, each by the one before
   (`getHubKeys`). A site trusts a new hub key only through that chain,
   starting from the keys it pinned when it joined, and then trusts only the
-  published 2: older versions drop out (ADR-0027). An agent offline for more
+  published 2: older versions drop out. An agent offline for more
   than 7 rotations can't follow the chain and must join again. An agent with
   nothing pinned trusts nothing.
 - **Site key:** when OpenBao rotates it, the agent registers the new version
@@ -145,7 +145,7 @@ someone could turn `exportable` on, and once on it can't be turned off.
 - **Hub compromised:** revoke the hub's OpenBao role. The key can't be
   taken away from OpenBao, so this cuts off signing at once.
 - **Site compromised:** remove the site in the console (its page →
-  Maintenance → Remove, forced; ADR-0024) and revoke the agent's OpenBao
+  Maintenance → Remove, forced) and revoke the agent's OpenBao
   role.
 - **OpenBao lost:** the keys are gone. Sites must rejoin, and the hub's
   sites must re-pin a new hub key. Back up OpenBao (Raft snapshots) and its

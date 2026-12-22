@@ -1,0 +1,14 @@
+{{define "content"}}
+{{$csrf := .Session.CSRF}}
+<h1>Confirm a cluster</h1>
+<section>
+<h2>Enter the code from your agent</h2>
+<p>When a site's agent starts, it prints a code like <span class="code">WDJB-MJHT</span> in its log. Enter it here to confirm that the cluster is yours. You'll see its details first.</p>
+<form method="post" action="/join" class="stack">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <label>Code <input name="code" class="code" required maxlength="12" autocomplete="off" spellcheck="false" value="{{.Data.Code}}" autofocus></label>
+  <button type="submit">Look up</button>
+</form>
+<p class="hint">Only enter a code from an agent you installed yourself. Nobody from the pool will ever ask you to enter a code they send you.</p>
+</section>
+{{end}}

@@ -11,15 +11,15 @@
 #   - Secret <database.existingSecret>  key uri: postgres://user:pass@host:5432/db
 #     (or use database.mode: bundled with the CloudNativePG operator installed)
 #   - ConfigMap <signing.recoveryPublicKeyRef.name>  key recovery.pub: the PUBLIC
-#     half of an Ed25519 recovery key kept offline (public-pool-src/docs/security/credentials.md C5)
+#     half of an Ed25519 recovery key kept offline
 #   - TLS: a Secret covering both host names, or a cert-manager issuer
 #   - a pull Secret, if your registry is private (global.imagePullSecrets)
 #
 # Install a released chart (its images are pinned by digest, nothing to set):
-#   helm install rp oci://<registry>/<project>/public-pool --version X.Y.Z \
+#   helm install pp oci://<registry>/<project>/public-pool --version X.Y.Z \
 #     -n public-pool --create-namespace -f my-hub.yaml
 # or from a checkout, with images you built (docs/pool-operator-guide.md):
-#   helm install rp charts/public-pool -n public-pool --create-namespace -f my-hub.yaml
+#   helm install pp charts/public-pool -n public-pool --create-namespace -f my-hub.yaml
 
 role: hub
 
@@ -70,7 +70,7 @@ platform:
       # certManager: { enabled: true, issuerRef: { kind: ClusterIssuer, name: REPLACE-ME } }
 
 # Keys live in a bundled OpenBao (ADR-0023). Create its unseal key first:
-#   kubectl -n public-pool create secret generic rp-openbao-unseal --from-file=key=<(openssl rand 32)
+#   kubectl -n public-pool create secret generic pp-openbao-unseal --from-file=key=<(openssl rand 32)
 openbao:
   bundled:
-    unsealKeySecret: rp-openbao-unseal
+    unsealKeySecret: pp-openbao-unseal

@@ -1,0 +1,36 @@
+# Local image registry for development on k3s (deploy/k3s-local/README.md).
+#
+# Lets you push freshly built images without `sudo k3s ctr images import`:
+#   docker push --tls-verify=false localhost:5000/public-pool-hub:dev
+# The pod uses the host network, so the registry listens on the node's
+# localhost:5000, which is where k3s's containerd pulls `localhost:5000/...`
+# images from (containerd uses plain HTTP for localhost registries).
+# Development only: no auth, no TLS, data lost when the pod moves.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pp-dev-registry
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: registry
+  namespace: pp-dev-registry
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: registry } }
+  template:
+    metadata: { labels: { app: registry } }
+    spec:
+      hostNetwork: true
+      containers:
+        - name: registry
+          image: docker.io/library/registry:3.1.2
+          env:
+            - { name: REGISTRY_HTTP_ADDR, value: "127.0.0.1:5000" }
+          volumeMounts: [{ name: data, mountPath: /var/lib/registry }]
+          readinessProbe:
+            httpGet: { host: 127.0.0.1, path: /v2/, port: 5000 }
+      volumes:
+        - name: data
+          emptyDir: {}

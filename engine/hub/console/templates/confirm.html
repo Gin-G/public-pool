@@ -1,0 +1,42 @@
+{{define "content"}}
+{{$csrf := .Session.CSRF}}
+{{with .Data}}
+<h1>Is this your cluster?</h1>
+<p>A cluster asking to join as <strong>{{.Device.SiteName}}</strong> is waiting with code <span class="code">{{.Code}}</span>.</p>
+<dl class="fields">
+  <dt>Site name</dt><dd><strong>{{.Device.SiteName}}</strong></dd>
+  <dt>Cluster ID</dt><dd>{{with .Device.ClusterID}}<code>{{.}}</code>{{else}}—{{end}}</dd>
+  <dt>Asked from</dt><dd><code>{{.Device.Source}}</code></dd>
+  <dt>Asked</dt><dd>{{ago .Device.CreatedAt}}; code good {{until .Device.ExpiresAt}}</dd>
+  {{with .Device.KubernetesVersion}}<dt>Kubernetes</dt><dd>{{.}}</dd>{{end}}
+  {{with .Device.AgentVersion}}<dt>Agent version</dt><dd>{{.}}</dd>{{end}}
+  {{with .Device.Preflight}}<dt>Preflight</dt><dd><span class="phase {{.Phase}}">{{.Phase}}</span></dd>{{end}}
+</dl>
+<p class="hint">Check the cluster ID against yours: <code>kubectl get namespace kube-system -o jsonpath='{.metadata.uid}'</code></p>
+
+<section>
+<h2>Confirm it</h2>
+{{if .Invitations}}
+  {{if not $.Fresh}}<p class="notice">Confirming needs a sign-in from the last {{freshWindow}}, so you'll be signed in again first (usually without a prompt) and brought back here.</p>{{end}}
+  <form method="post" action="/join/confirm" class="stack">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <input type="hidden" name="return" value="/join?code={{.Code}}">
+    <input type="hidden" name="code" value="{{.Code}}">
+    {{if eq (len .Invitations) 1}}
+      {{with index .Invitations 0}}<input type="hidden" name="invitation" value="{{.ID}}">
+      <p>This uses your invitation for <strong>{{.SiteName}}</strong> (good {{until .ExpiresAt}}).</p>{{end}}
+    {{else}}
+      <label>Invitation
+        <select name="invitation">{{range .Invitations}}<option value="{{.ID}}">{{.SiteName}}, good {{until .ExpiresAt}}{{with .Note}} ({{.}}){{end}}</option>{{end}}</select>
+      </label>
+    {{end}}
+    <button type="submit">Yes, this is my cluster</button>
+  </form>
+  <p class="hint">If you don't recognize it, don't confirm. Nothing happens unless you do, and a pool operator still has to approve it.</p>
+{{else}}
+  <p class="error">You don't have an unused invitation for <strong>{{.Device.SiteName}}</strong>, so you can't confirm this cluster. If it's yours, ask the pool operator to invite you (or ask to host it under <a href="/my">My sites</a>), then enter a fresh code.</p>
+{{end}}
+</section>
+<p class="back"><a href="/join">← Enter a different code</a></p>
+{{end}}
+{{end}}

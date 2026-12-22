@@ -10,6 +10,7 @@ Postgres operator) may share the namespace and have their own needs.
   hub       :8080 public, :8081 agent  ← the ingress controller (and, on
             :8081, this release's own agent)
             :8082 internal API         ← the portal only
+            :8083 peers                ← the other hub replicas (mutual TLS)
             :9090 metrics              ← monitoring
   portal    :8000                      ← the ingress controller
             :9090 metrics              ← monitoring
@@ -98,12 +99,19 @@ spec:
     - from:
         {{- include "public-pool.np.component" (dict "root" . "component" "services") | nindent 8 }}
       ports: [{ protocol: TCP, port: 8082 }]
+    # Site tunnels another replica holds (ADR-0038).
+    - from:
+        {{- include "public-pool.np.component" (dict "root" . "component" "hub") | nindent 8 }}
+      ports: [{ protocol: TCP, port: 8083 }]
     - from:
         {{- include "public-pool.np.peer" $c.monitoring | nindent 8 }}
       ports: [{ protocol: TCP, port: 9090 }]
   {{- if $c.restrictEgress }}
   egress:
     {{- include "public-pool.np.dns" $dns | nindent 4 }}
+    - to:
+        {{- include "public-pool.np.component" (dict "root" . "component" "hub") | nindent 8 }}
+      ports: [{ protocol: TCP, port: 8083 }]
     {{- if eq .Values.openbao.mode "bundled" }}
     - to:
         {{- include "public-pool.np.component" (dict "root" . "component" "openbao") | nindent 8 }}

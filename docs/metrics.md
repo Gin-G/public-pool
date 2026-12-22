@@ -6,7 +6,7 @@ through the Ingress.
 
 | Component | Where | Endpoint |
 |---|---|---|
-| Hub engine | hub cluster, Service `<release>-public-pool-hub-metrics`, port `http` | `:9090/metrics` (its own listener, apart from the internal API, so a NetworkPolicy can let Prometheus in without the internal API; ADR-0028 §5) |
+| Hub engine | hub cluster, Service `<release>-public-pool-hub-metrics`, port `http` | `:9090/metrics` (its own listener, apart from the internal API, so a NetworkPolicy can let Prometheus in without the internal API) |
 | Product services | hub cluster, Service `<release>-public-pool-services`, port `metrics` | `:9090/metrics` |
 | Site agent | every site, Service `<release>-public-pool-agent-metrics`, port `metrics` | `:9090/metrics` |
 
@@ -72,11 +72,11 @@ caches them for 15s:
 | `metrics_collect_seconds` | gauge | | How long the queries took. |
 | `sites` | gauge | `state` | Sites by state: active, suspended (unused), revoked, left (removed from the pool). |
 | `site_health` | gauge | `site`, `health` | 1 for the site's current health: Ready, Degraded, NotReady, Unreachable (no heartbeat for 3 minutes) or Unknown (no offer yet). Sites that left or were revoked are left out. |
-| `site_cordoned` | gauge | `site` | 1 while a maintenance window cordons or drains the site (no new sessions), else 0 ([ADR-0024](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0024-site-lifecycle-and-maintenance.md)). |
+| `site_cordoned` | gauge | `site` | 1 while a maintenance window cordons or drains the site (no new sessions), else 0. |
 | `site_last_seen_timestamp_seconds` | gauge | `site` | When the site's agent last published its offer, which is its heartbeat. |
 | `site_tunnel_connected` | gauge | `site` | 1 if the site's tunnel is open to this hub replica. |
 | `tunnels_connected` | gauge | | Tunnels open to this hub replica. |
-| `site_users` | gauge | `site` | People who may launch sessions at the site. |
+| `site_users` | gauge | `site` | People with access to the site as its users. What each may launch is on the site's Access tab. |
 | `sessions` | gauge | `site`, `state`, `template` | Session work orders by state: queued, delivered, running, stopped, failed. Stopped and failed are all-time totals. |
 | `work_orders_outstanding` | gauge | `site`, `type`, `state` | Orders the site hasn't finished: queued or delivered. |
 | `work_order_oldest_queued_seconds` | gauge | `site` | Age of the oldest order the site hasn't pulled yet. A site that stays above a minute isn't pulling. |
@@ -89,7 +89,7 @@ caches them for 15s:
 | `people_signed_in` | gauge | `window` (1h, 24h, 7d) | People who signed in within the window. |
 | `people_online` | gauge | | People who used the console or the launch pages in the last 15 minutes. |
 | `console_sessions` | gauge | | Unexpired sign-ins. |
-| `templates` | gauge | `source` | Templates active sites host (ADR-0034): `site` (in their chart values) or `console` (added by their admins in the hub). |
+| `templates` | gauge | `source` | Templates active sites host: `site` (in their chart values) or `console` (added by their admins in the hub). |
 | `template_bans` | gauge | | Templates and image repositories the pool's operators banned. |
 | `db_connections` | gauge | `state` | The hub's Postgres pool, by state: acquired, idle, constructing. These five `db_*` metrics come from the pool itself, not from queries. |
 | `db_max_connections` | gauge | | |
@@ -106,13 +106,14 @@ caches them for 15s:
 | `session_start_seconds` | histogram | `site` | Time from a launch to the site reporting the session running. |
 | `tunnel_connections_total` | counter | `site` | Tunnels opened. Reconnects count again. |
 | `tunnel_streams_total` | counter | `site`, `result` | Connections to sessions through a tunnel: ok, no_tunnel, refused, error. |
-| `tunnel_streams_open` | gauge | | Connections to sessions open now. |
-| `session_requests_total` | counter | `outcome` | Requests to the sessions host: proxied, closed (an open connection, such as a WebSocket, closed because its owner signed out, their console login idled out or ended, or the session stopped; checked every 10s), authorize (sent to the console to prove the owner's login, ADR-0023), signed_in, link_expired (a code that's spent, expired, or presented without its browser's state), not_signed_in (a non-page request without a session cookie), not_found, ended, unreachable, no_tunnel, cross_origin (a WebSocket or a change from a page on another origin, refused; ADR-0026), bad_path (an escaped `/`, `\` or `.`, a dot segment, or a service worker script from outside its session's path, refused; ADR-0028 §3), error. |
-| `sweep_errors_total` | counter | | Failed runs of the hub's periodic work: cleanup, applying maintenance windows, and keeping sessions DNS records (ADR-0029 §6). |
+| `tunnel_forwarded_total` | counter | `site`, `result` | Connections to sessions this replica opened through the replica that holds the site's tunnel: ok, no_tunnel (no replica holds one), error. The other replica counts them in `tunnel_streams_total` too. |
+| `tunnel_streams_open` | gauge | | Connections to sessions open now through tunnels to this replica. |
+| `session_requests_total` | counter | `outcome` | Requests to the sessions host: proxied, closed (an open connection, such as a WebSocket, closed because its owner signed out, their console login idled out or ended, or the session stopped; checked every 10s), authorize (sent to the console to prove the owner's login), signed_in, link_expired (a code that's spent, expired, or presented without its browser's state), not_signed_in (a non-page request without a session cookie), not_found, ended, unreachable, no_tunnel, cross_origin (a WebSocket or a change from a page on another origin, refused), bad_path (an escaped `/`, `\` or `.`, a dot segment, or a service worker script from outside its session's path, refused), error. |
+| `sweep_errors_total` | counter | | Failed runs of the hub's periodic work: cleanup, applying maintenance windows, and keeping sessions DNS records. |
 
-With several hub replicas, each replica has its own tunnels, so
-`site_tunnel_connected` and `tunnels_connected` are per replica. Sum or max
-them across replicas. The database metrics are the same on every replica.
+With several hub replicas, a site has a tunnel to one of them, so
+`site_tunnel_connected` and `tunnels_connected` are per replica: use
+`max by (site)` for the first and `sum` for the second. The database metrics are the same on every replica.
 
 ### Product services (`public_pool_services_*`)
 
@@ -123,7 +124,7 @@ them across replicas. The database metrics are the same on every replica.
 | `http_requests_in_flight` | gauge | | |
 | `hub_requests_total` | counter | `op`, `code` | Calls to the hub's internal API: resolve, offers, sessions, order, create_order, usage. `code` is `error` when there was no response. |
 | `hub_request_duration_seconds` | histogram | `op` | |
-| `launches_total` | counter | `result` | Launches asked for: started, refused (not allowed or not available), limit (over a limit, ADR-0022), hub_error. |
+| `launches_total` | counter | `result` | Launches asked for: started, refused (not allowed or not available), limit (over a limit), hub_error. |
 | `stops_total` | counter | `result` | Stops asked for, with the same results. |
 
 ### Site agent (`public_pool_agent_*`)
@@ -143,10 +144,10 @@ them across replicas. The database metrics are the same on every replica.
 | `work_orders_total` | counter | `type`, `state` | Orders carried out, by resulting state. |
 | `work_order_duration_seconds` | histogram | `type`, `state` | Time to carry out an order. For a launch, this runs until the session is ready or has failed. |
 | `work_order_status_lost_total` | counter | | Statuses the hub never received after every retry. |
-| `work_orders_refused_total` | counter | | Orders dropped before running: unsigned, signed by an untrusted key, for another site, expired, or without a valid sign-in (ADR-0023). Should stay 0; alert on any increase. |
+| `work_orders_refused_total` | counter | | Orders dropped before running: unsigned, signed by an untrusted key, for another site, expired, or without a valid sign-in. Should stay 0; alert on any increase. |
 | `site_key_rotations_total` | counter | | Site key versions registered with the hub after OpenBao rotated the key. |
-| `sessions_ended_total` | counter | `reason` | Sessions this site ended on its own or found ended (ADR-0033): `IdleTimeout`, `MaxLifetime`, `Exited`. |
-| `hub_keys_pending` | gauge | | Hub signing keys announced to this site and still in their 7-day announcement window (ADR-0031). The hub rotates weekly by default, so 1 is normal; alert on a rise your pool's operators didn't plan, which a compromised hub announcing its own key would cause. |
+| `sessions_ended_total` | counter | `reason` | Sessions this site ended on its own or found ended: `IdleTimeout`, `MaxLifetime`, `Exited`. |
+| `hub_keys_pending` | gauge | | Hub signing keys announced to this site and still in their 7-day announcement window. The hub rotates weekly by default, so 1 is normal; alert on a rise your pool's operators didn't plan, which a compromised hub announcing its own key would cause. |
 | `preflight_check` | gauge | `check`, `severity`, `status` | 1 for each check's status in the last run: Pass, Fail, Skipped, NotApplicable. |
 | `preflight_phase` | gauge | `phase` | 1 for the phase from the last run. |
 | `preflight_last_run_timestamp_seconds`, `preflight_duration_seconds` | gauge | | |

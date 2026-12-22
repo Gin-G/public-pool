@@ -58,7 +58,7 @@ spec:
               valueFrom: { fieldRef: { fieldPath: status.podIPs } }
             {{- if and (include "public-pool.isHub" .) (empty $v.engine.site.trust.oidc.audiences) }}
             # role hub+site: launches must carry sign-ins for this hub's own client (ADR-0023).
-            - name: RP_TRUST_OIDC_AUDIENCE
+            - name: PP_TRUST_OIDC_AUDIENCE
               valueFrom: { secretKeyRef: { name: {{ $v.publicPool.auth.existingSecret }}, key: client-id } }
             {{- end }}
           ports:

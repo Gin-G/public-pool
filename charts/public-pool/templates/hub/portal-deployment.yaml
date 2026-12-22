@@ -1,6 +1,6 @@
 {{- /*
 Portal web UI (image: images.portal).
 
-Phase 0 stub: renders nothing. See docs/researcher-guide.md.
+(design) Renders nothing: the launch pages are served by services-deployment.yaml.
 TODO: Deployment + Service. Talks only to the public API.
 */ -}}

@@ -1,0 +1,35 @@
+{{define "content"}}
+{{$csrf := .Session.CSRF}}
+{{with .Data}}
+<h1>Settings</h1>
+<p class="hint">Text files you want in every session, such as <code>.bashrc</code>. They're written into your home directory when a session starts, whichever site it runs at. A change applies to sessions you launch afterwards, and changes made inside a session don't come back here.</p>
+<p class="notice">Don't keep passwords, tokens or keys here. The admins of any site you launch at can read these files.</p>
+
+<div class="files">
+  <nav aria-label="Your files">
+    <h2>Your files</h2>
+    {{$cur := ""}}{{if .Open}}{{$cur = .Edit.Path}}{{end}}
+    {{with .Files}}<ul>{{range .}}<li><a href="/settings?file={{.Path}}"{{if eq .Path $cur}} aria-current="page"{{end}}>{{.Path}}</a></li>{{end}}</ul>
+    {{else}}<p class="empty">None yet.</p>{{end}}
+    <p><a class="button secondary" href="/settings?new=1">New file</a></p>
+    <p class="hint">{{.Used}} of {{.Max}} KiB used</p>
+    {{with .Suggest}}<h3>Start one</h3>
+    <ul>{{range .}}<li><a href="/settings?file={{.Path}}">{{.Path}}</a> <span class="hint">{{.What}}</span></li>{{end}}</ul>{{end}}
+  </nav>
+  <section>
+  {{if .Open}}
+    <form method="post" action="/settings">
+      <input type="hidden" name="csrf" value="{{$csrf}}">
+      {{if .New}}<input type="hidden" name="new" value="1">
+      <label class="stack">File, from your home directory <input name="path" value="{{.Edit.Path}}" required maxlength="200" placeholder=".config/app/settings.json" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      {{else}}<input type="hidden" name="path" value="{{.Edit.Path}}"><h2><code>~/{{.Edit.Path}}</code></h2>{{end}}
+      <textarea name="content" class="editor" rows="16" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Contents">
+{{.Edit.Content}}</textarea>
+      <div class="actions-row"><button type="submit">Save</button> <a class="button secondary" href="/settings">Close</a></div>
+    </form>
+    {{if not .New}}<form method="post" action="/settings/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="path" value="{{.Edit.Path}}"><button type="submit" class="danger">Delete this file</button></form>{{end}}
+  {{else}}<p class="empty">Choose a file to edit, or start a new one.</p>{{end}}
+  </section>
+</div>
+{{end}}
+{{end}}

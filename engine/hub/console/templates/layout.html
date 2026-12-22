@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · {{hubName}}</title>
+<link rel="stylesheet" href="{{styleURL}}">
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap">
+    <a class="brand" href="/">{{hubName}}<span>Hub console</span></a>
+    {{with .Session}}
+    <form method="post" action="/auth/logout" class="who">
+      <span>{{.Display}}</span>
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button type="submit" class="link">Sign out</button>
+    </form>
+    {{end}}
+  </div>
+</header>
+{{with .Session}}
+<nav class="mainnav" aria-label="Main">
+  <div class="wrap">
+    {{if .Operator}}<a href="/"{{if or (eq $.Page "dashboard") (eq $.Page "request") (eq $.Page "invitation") (eq $.Page "person")}} aria-current="page"{{end}}>Operator console</a>{{end}}
+    <a href="/app/">Launch</a>
+    <a href="/settings"{{if eq $.Page "settings"}} aria-current="page"{{end}}>Settings</a>
+    {{if or .Hosts (eq $.Page "my") (eq $.Page "join") (eq $.Page "confirm")}}
+    <a href="/my"{{if eq $.Page "my"}} aria-current="page"{{end}}>My sites</a>
+    <a href="/join"{{if or (eq $.Page "join") (eq $.Page "confirm")}} aria-current="page"{{end}}>Enter a code</a>
+    {{end}}
+  </div>
+</nav>
+{{end}}
+<main class="wrap">
+  {{template "maintenance-notices" .}}
+  {{with .Flash}}<p class="flash" role="status">{{.}}</p>{{end}}
+  {{with .Error}}<p class="error" role="alert">{{.}}</p>{{end}}
+  {{template "content" .}}
+</main>
+<footer class="sitefoot">
+  <div class="wrap">
+    <div>
+      <p class="foot-name">{{hubName}}</p>
+      <p>A Public Pool hub: people sign in once and run sessions on the clusters its sites share.</p>
+    </div>
+    {{with .Session}}
+    <ul>
+      {{if .Operator}}<li><a href="/">Operator console</a></li>{{end}}
+      <li><a href="/app/">Launch</a></li>
+      <li><a href="/settings">Settings</a></li>
+      {{if .Hosts}}<li><a href="/my">My sites</a></li>
+      <li><a href="/join">Enter a code</a></li>{{end}}
+    </ul>
+    {{end}}
+  </div>
+</footer>
+</body>
+</html>
+{{/* gauge: one ring of a site tile or site page (gauges.go). The product's
+     launch pages draw the same markup (public_pool/templates/gauges.html). */}}
+{{define "gauge"}}<div class="gauge gauge-{{.Level}}" role="img" aria-label="{{.Label}}: {{.Used}}{{if .Max}} of {{.Max}} ({{.Pct}}%){{else}}, nothing to measure against{{end}}"{{if eq .Of "nodes"}} title="Of what the site's Ready nodes hold"{{else if eq .Of "limit"}} title="Of the site's limit for everyone together"{{end}}>
+  <svg viewBox="0 0 36 36" aria-hidden="true"><circle class="track" cx="18" cy="18" r="15.9155" pathLength="100"/><circle class="fill" cx="18" cy="18" r="15.9155" pathLength="100" stroke-dasharray="{{.Pct}} 100" transform="rotate(-90 18 18)"/></svg>
+  <span class="pct" aria-hidden="true">{{if .Max}}{{.Pct}}%{{else}}—{{end}}</span>
+  <span class="label">{{.Label}}</span>
+  <span class="value">{{.Used}}<br><span class="hint">{{if .Max}}of {{.Max}}{{else}}no cap{{end}}</span></span>
+</div>{{end}}
+{{/* template-icon: a template's icon (uploaded, else its kind's), else a blank tile. */}}
+{{define "other-versions"}}{{with .}}<span class="version-differs">Another version at {{range $i, $v := .}}{{if $i}}, {{end}}{{$v.Site}} (<code class="fp">{{$v.Image}}</code>){{end}}: those sites pin their own (ADR-0032).</span>{{end}}{{end}}
+{{define "template-icon"}}{{if .Icon}}<img class="template-icon" src="{{.Icon}}" alt="" width="40" height="40">{{else}}<span class="template-icon blank" aria-hidden="true"></span>{{end}}{{end}}
+{{/* maintenance-notices: the maintenance windows a signed-in person should
+     see, on every page (ADR-0024). The product's launch pages draw the same
+     markup (public_pool/templates/base.html). */}}
+{{define "maintenance-notices"}}{{range .Notices}}<p class="notice maintenance" role="status"><strong>{{if .Site}}Maintenance at {{.Site}}{{else}}{{hubName}} maintenance{{end}}</strong>
+  <span class="hint">{{if .InForce $.Now}}now{{with .EndsAt}}, until {{ts .}}{{end}}{{else}}from {{ts .StartsAt}} ({{until .StartsAt}}){{with .EndsAt}} to {{ts .}}{{end}}{{end}}{{if eq .Action "drain"}} · running sessions there {{if .InForce $.Now}}are being stopped{{else}}stop at the start{{end}}, and no new ones start{{else if eq .Action "cordon"}} · no new sessions there{{if not (.InForce $.Now)}} from the start{{end}}; running ones keep going{{end}}</span><br>{{.Message}}</p>{{end}}{{end}}
+{{/* windows-table: maintenance windows with an End/Cancel button.
+     Needs .Windows, .Now, .CSRF, .Return, .Operator, .ShowSite. */}}
+{{define "windows-table"}}{{$x := .}}{{with .Windows}}
+<table>
+  <tr>{{if $x.ShowSite}}<th>Where</th>{{end}}<th>What</th><th>When</th><th>Message</th><th>Set by</th><th></th></tr>
+  {{range .}}
+  <tr>
+    {{if $x.ShowSite}}<td>{{if .Site}}<a href="/sites/{{.Site}}?tab=maintenance">{{.Site}}</a>{{else}}whole pool{{end}}</td>{{end}}
+    <td><span class="state {{if .Ended $x.Now}}ended{{else if .InForce $x.Now}}pending{{else}}unused{{end}}">{{.Action}}</span><br><span class="hint">{{if .Ended $x.Now}}ended{{else if .InForce $x.Now}}in force{{else}}upcoming{{end}}</span></td>
+    <td><span title="{{ts .StartsAt}}">{{ts .StartsAt}}</span>{{with .EndsAt}}<br><span class="hint">to {{ts .}}</span>{{else}}<br><span class="hint">until ended</span>{{end}}{{with .EndedAt}}<br><span class="hint">ended {{ago .}}</span>{{end}}</td>
+    <td>{{.Message}}</td>
+    <td>{{.CreatedBy}}{{if .ByOperator}} <span class="hint">(operator)</span>{{end}}{{with .EndedBy}}<br><span class="hint">ended by {{.}}</span>{{end}}</td>
+    <td>{{if not (.Ended $x.Now)}}{{if or $x.Operator (not .ByOperator)}}<form method="post" action="/maintenance/{{.ID}}/end"><input type="hidden" name="csrf" value="{{$x.CSRF}}"><input type="hidden" name="return" value="{{$x.Return}}"><button type="submit" class="secondary">{{if .Upcoming $x.Now}}Cancel{{else}}End now{{end}}</button></form>{{else}}<span class="hint">only operators can end it</span>{{end}}{{end}}</td>
+  </tr>
+  {{end}}
+</table>
+{{else}}<p class="empty">No maintenance windows.</p>{{end}}{{end}}
+
+{{define "asked-for"}}{{if .Template}}<strong>{{.Template}}</strong> ({{.Size}}){{else}}<span class="hint">access (no app named)</span>{{end}}{{end}}

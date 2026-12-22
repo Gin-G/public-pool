@@ -1,0 +1,77 @@
+# Mailpit: a local mail catcher for the hub's invitation emails
+# (deploy/k3s-local/README.md). The hub sends SMTP to
+# mailpit.pp-dev-mail.svc:1025; read the mail at https://mail.k3s.localhost.
+# Development only: no TLS on SMTP, no authentication, nothing stored on disk.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pp-dev-mail
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mailpit
+  namespace: pp-dev-mail
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: mailpit }
+  template:
+    metadata:
+      labels: { app: mailpit }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: mailpit
+          image: docker.io/axllent/mailpit:v1.22.3
+          args: ["--smtp", "0.0.0.0:1025", "--listen", "0.0.0.0:8025"]
+          ports:
+            - { name: smtp, containerPort: 1025 }
+            - { name: http, containerPort: 8025 }
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }   # Mailpit's message database
+      volumes:
+        - name: tmp
+          emptyDir: { medium: Memory, sizeLimit: 64Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mailpit
+  namespace: pp-dev-mail
+spec:
+  selector: { app: mailpit }
+  ports:
+    - { name: smtp, port: 1025, targetPort: smtp }
+    - { name: http, port: 8025, targetPort: http }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mailpit
+  namespace: pp-dev-mail
+spec:
+  tls:
+    - hosts: [mail.k3s.localhost]
+      secretName: k3s-local-tls
+  rules:
+    - host: mail.k3s.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: mailpit, port: { name: http } } }

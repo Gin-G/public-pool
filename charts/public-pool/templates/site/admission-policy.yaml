@@ -1,6 +1,6 @@
 {{- /*
 The agent's admission fence (ADR-0023, ADR-0026 §4, ADR-0028 §2). RBAC alone
-can't say "only namespaces named rp-s-* that the agent labelled as its own",
+can't say "only namespaces named pp-s-* that the agent labelled as its own",
 "only bind the session role inside them, and only to yourself", or "only
 pods shaped like a session"; this ValidatingAdmissionPolicy can. It applies
 only to requests from the agent and preflight ServiceAccounts, so it holds
@@ -239,7 +239,7 @@ spec:
     - expression: >-
         request.resource.resource != 'pods' ||
         object.spec.?volumes.orValue([]).all(v, has(v.emptyDir) ||
-          (variables.preflightNS && has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'rp-preflight-storage'))
+          (variables.preflightNS && has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'pp-preflight-storage'))
       message: "the Public Pool agent's pods mount only emptyDir volumes"
       reason: Forbidden
     - expression: >-
@@ -296,7 +296,7 @@ spec:
     # Storage: only preflight's test claim, never bound to an existing volume.
     - expression: >-
         request.resource.resource != 'persistentvolumeclaims' ||
-        (variables.preflightNS && object.metadata.name == 'rp-preflight-storage' &&
+        (variables.preflightNS && object.metadata.name == 'pp-preflight-storage' &&
          !has(object.spec.volumeName) && !has(object.spec.selector) &&
          !has(object.spec.dataSource) && !has(object.spec.dataSourceRef))
       message: "the Public Pool agent claims no volumes (only preflight's test claim, never an existing volume)"
@@ -316,7 +316,7 @@ spec:
         request.resource.resource != 'networkpolicies' ||
         (request.operation != 'DELETE' &&
          (variables.preflightNS ?
-           (object.metadata.name == 'rp-preflight-deny' && object.spec.?policyTypes.orValue([]) == ['Ingress'] &&
+           (object.metadata.name == 'pp-preflight-deny' && object.spec.?policyTypes.orValue([]) == ['Ingress'] &&
             size(object.spec.?ingress.orValue([])) == 0 && size(object.spec.?egress.orValue([])) == 0) :
            (object.metadata.name == 'sessions' &&
             size(object.spec.podSelector.?matchLabels.orValue({})) == 0 &&

@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "icons.html" import app_icon %}
+{% block content %}
+<p class="back"><a href="/app/">← Launch</a></p>
+<div class="config-head">{{ app_icon(a.icon, a.icon_url) }}<div><h1>{{ a.title }}</h1>{% if a.description %}<p class="hint">{{ a.description }}</p>{% endif %}</div></div>
+
+<form method="post" action="/app/sessions">
+  <input type="hidden" name="csrf" value="{{ user.csrf }}">
+  <input type="hidden" name="template" value="{{ a.name }}">
+  <input type="hidden" name="return" value="/app/apps/{{ a.name }}">
+<section>
+  <h2>Where, and how big</h2>
+  <p class="hint">The sites whose admins approved you for {{ a.title }}, the sizes they approved, and how busy they are now.</p>
+  {% for x in a.sites %}{% set o = x.offer %}
+  <div class="site-choice{% if not x.launchable %} off{% endif %}">
+    <div class="site-choice-head">
+      <strong>{{ o.site }}</strong> <span class="phase {{ o.health }}">{{ o.health }}</span>
+      <a class="hint" href="/app/sites/{{ o.site }}">details</a>
+      <span class="load">{% for g in o.gauges if g.max %}<span class="gauge-{{ g.level }}">{{ g.label }} <b>{{ g.pct }}%</b></span>{% endfor %}</span>
+    </div>
+    {% if x.launchable %}
+    <div class="sizes">
+      {% for z in x.sizes %}{% set v = o.site ~ "/" ~ z.name %}
+      <label class="size"><input type="radio" name="choice" value="{{ v }}" required{% if v == choice %} checked{% endif %}><span><b>{{ z.name }}</b><span>{% if z.cpu %}{{ z.cpu }} CPU, {{ z.memory }}{% endif %}{% if z.gpu and z.gpu.count %}, {{ z.gpu.count }} GPU{% if z.gpu.count > 1 %}s{% endif %}{% endif %}</span></span></label>
+      {% endfor %}
+    </div>
+    {% if x.askable %}<p class="hint">Also offered here: {{ x.askable | join(", ") }}. <a href="/my?tab=sites&amp;ask={{ o.site }}/{{ a.name }}/{{ x.askable[0] }}#ask">Ask for another size</a>.</p>{% endif %}
+    {% if o.upcoming %}<p class="hint">Maintenance from {{ o.upcoming.startsAt | utc }}{% if o.upcoming.action == "drain" %}: sessions here then are stopped{% elif o.upcoming.action == "cordon" %}: no new sessions from then{% endif %}.</p>{% endif %}
+    {% else %}<p class="hint">{% if o.cordoned %}Closed for maintenance.{% elif not o.connected %}This site's agent isn't connected to the hub.{% else %}This site isn't taking sessions ({{ o.health }}){% if o.problems %}: {% for p in o.problems %}<code>{{ p.id }}</code> ({{ p.reason }}){% if not loop.last %}, {% endif %}{% endfor %}{% endif %}.{% endif %}</p>{% endif %}
+  </div>
+  {% endfor %}
+  <div class="launch-bar">
+    <button type="submit">Launch {{ a.title }}</button>
+    <label class="check"><input type="checkbox" name="favorite" value="1"> ★ Add to quick launch</label>
+  </div>
+</section>
+</form>
+<p class="hint">You run as your own account at the site (its identity map decides). Sessions keep running until you stop them.</p>
+{% endblock %}

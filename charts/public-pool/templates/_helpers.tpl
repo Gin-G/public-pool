@@ -1,6 +1,6 @@
 {{/*
 Public Pool chart helpers.
-Phase 0: names, labels, role checks, and image references. No `lookup` is used
+Names, labels, role checks, and image references. No `lookup` is used
 anywhere in this chart (charts are often rendered with `helm template`, e.g. by
 Argo CD); runtime preflight replaces install-time detection. See ADR-0010.
 */}}
@@ -163,6 +163,43 @@ topologySpreadConstraints:
 {{- end }}
 {{- end -}}
 
+{{/* With several replicas, prefer different nodes, unless the pool sets its own
+spread for the component. */}}
+{{- define "public-pool.spread" -}}
+{{- $s := index .root.Values.platform.scheduling .component | default dict -}}
+{{- if and (gt (int .root.Values.engine.hub.replicas) 1) (not $s.topologySpreadConstraints) }}
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        {{- include "public-pool.selectorLabels" .root | nindent 8 }}
+        app.kubernetes.io/component: {{ .component }}
+{{- end }}
+{{- end -}}
+
+{{/* With several replicas, a node drain takes one at a time. */}}
+{{- define "public-pool.hubPDB" -}}
+{{- if gt (int .root.Values.engine.hub.replicas) 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .name }}
+  namespace: {{ include "public-pool.systemNamespace" .root }}
+  labels:
+    {{- include "public-pool.labels" .root | nindent 4 }}
+    app.kubernetes.io/component: {{ .component }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "public-pool.selectorLabels" .root | nindent 6 }}
+      app.kubernetes.io/component: {{ .component }}
+{{- end }}
+{{- end -}}
+
 {{/* Site agent identities and the session role (templates/site/rbac.yaml). */}}
 {{- define "public-pool.agentServiceAccount" -}}
 {{- printf "%s-agent" (include "public-pool.fullname" .) | trunc 63 | trimSuffix "-" -}}
@@ -222,7 +259,7 @@ localJoin renders "true" or nothing.
 {{- tpl .Values.engine.hub.tunnel.sessionHost . -}}
 {{- end -}}
 
-{{/* OIDC issuer operators sign in with. TODO(verify): CILogon issuer URL. */}}
+{{/* The OIDC issuer everyone signs in with. provider=cilogon is a shorthand for its issuer (ADR-0036). */}}
 {{- define "public-pool.oidcIssuer" -}}
 {{- if .Values.publicPool.auth.issuer -}}
 {{- .Values.publicPool.auth.issuer -}}

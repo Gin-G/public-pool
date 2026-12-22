@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% from "gauges.html" import gauges %}
+{% from "icons.html" import app_icon %}
+{% macro session_table(list) %}
+  <table>
+    <tr><th>App</th><th>Site</th><th>State</th><th>Started</th><th></th></tr>
+    {% for s in list %}
+    <tr>
+      <td><strong>{{ s.interface }}</strong>{% if s.flavor %} <span class="hint">({{ s.flavor }})</span>{% endif %}</td>
+      <td>{{ s.site }}</td>
+      <td><span class="state {{ s.state }}">{{ s.state }}</span>
+        {% if s.state in ("queued", "delivered") %}<span class="hint"> starting…</span>{% endif %}
+        {% if s.state == "failed" %}<br><span class="hint">{{ s.message or s.reason }}</span>{% endif %}</td>
+      <td class="hint">{{ s.createdAt[:16].replace("T", " ") }} UTC</td>
+      <td>
+        {% if s.state == "running" %}
+        <a class="button" href="/app/sessions/{{ s.id }}/open" target="_blank" rel="noopener">Open</a>
+        {% endif %}
+        {% if s.state in ("queued", "delivered", "running") %}
+        <form method="post" action="/app/sessions/{{ s.id }}/stop">
+          <input type="hidden" name="csrf" value="{{ user.csrf }}">
+          <button type="submit" class="secondary">Stop</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+{% endmacro %}
+{% block content %}
+<h1>Launch</h1>
+
+{% set active = sessions | selectattr("state", "in", ["queued", "delivered", "running"]) | list %}
+{% if active %}
+<section class="running">
+  <h2>Running sessions</h2>
+  {{ session_table(active) }}
+</section>
+{% endif %}
+
+{% if favorites or apps %}
+<section class="launch-box">
+  {% if favorites %}
+  <h2>Quick launch</h2>
+  <p class="hint">Your starred setups: one click to launch.</p>
+  <ul class="quick">
+    {% for f in favorites %}
+    <li class="quick-card{% if not f.available %} off{% endif %}">
+      {{ app_icon(f.app.icon, f.app.icon_url) }}
+      <div class="what"><strong>{{ f.app.title }}</strong><span>{{ f.site }} · {{ f.flavor }}{% if f.spec %} ({{ f.spec }}){% endif %}{% if not f.available %} · not available now{% endif %}</span></div>
+      <div class="acts">
+        {% if f.available %}
+        <form method="post" action="/app/sessions">
+          <input type="hidden" name="csrf" value="{{ user.csrf }}">
+          <input type="hidden" name="site" value="{{ f.site }}"><input type="hidden" name="template" value="{{ f.template }}"><input type="hidden" name="flavor" value="{{ f.flavor }}">
+          <input type="hidden" name="return" value="/app/">
+          <button type="submit" title="Launch {{ f.app.title }} at {{ f.site }}">Launch</button>
+        </form>
+        {% endif %}
+        <form method="post" action="/app/favorites">
+          <input type="hidden" name="csrf" value="{{ user.csrf }}">
+          <input type="hidden" name="site" value="{{ f.site }}"><input type="hidden" name="template" value="{{ f.template }}"><input type="hidden" name="flavor" value="{{ f.flavor }}">
+          <input type="hidden" name="on" value="0"><input type="hidden" name="return" value="/app/">
+          <button type="submit" class="unstar" title="Remove from quick launch" aria-label="Remove {{ f.app.title }} at {{ f.site }} from quick launch">★</button>
+        </form>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+
+  {% if apps %}
+  <h2>Apps</h2>
+  <p class="hint">Pick what to run; you choose the site and size next.</p>
+  <ul class="apps">
+    {% for a in apps %}
+    <li>{% if a.launchable %}<a class="app-tile" href="/app/apps/{{ a.name }}">{% else %}<div class="app-tile unavailable">{% endif %}
+      {{ app_icon(a.icon, a.icon_url) }}
+      <span class="app-name">{{ a.title }}</span>
+      {% set n = a.sites | selectattr("launchable") | list | length %}
+      <span class="app-where">{% if n %}at {{ n }} site{% if n != 1 %}s{% endif %}{% else %}not available now{% endif %}</span>
+    {% if a.launchable %}</a>{% else %}</div>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{% endif %}
+
+<section>
+  <h2>Sites</h2>
+  {% if pool_usage and pool_usage.limits %}{% set l = pool_usage.limits %}
+  <p class="hint">Across the pool you're using {{ pool_usage.sessions }}{% if l.maxSessions is not none %} of {{ l.maxSessions }}{% endif %} sessions{% if l.maxCPU %}, {{ pool_usage.cpu }} of {{ l.maxCPU }} CPU{% endif %}{% if l.maxMemory %}, {{ pool_usage.memory }} of {{ l.maxMemory }} memory{% endif %}{% if l.maxGPUs is not none %}, {{ pool_usage.gpus }} of {{ l.maxGPUs }} GPUs{% endif %}.</p>
+  {% endif %}
+  {% if sites %}
+  <p class="hint">How busy each site is: what everyone's sessions use there, against what its nodes hold. Open a site for its details and apps.</p>
+  <ul class="tiles compact">
+    {% for o in sites %}
+    <li><a class="tile{% if not o.launchable %} off{% endif %}" href="/app/sites/{{ o.site }}">
+      <div class="tile-head"><strong>{{ o.site }}</strong> <span class="phase {{ o.health }}">{{ o.health }}</span>{% if not o.connected %} <span class="hint">not connected</span>{% endif %}</div>
+      {{ gauges(o.gauges) }}
+      <div class="tile-foot hint">{% if o.launchable %}{{ o.templates | length }} app{% if o.templates | length != 1 %}s{% endif %}{% if o.usage %} · you have {{ o.usage.sessions }} session{% if o.usage.sessions != 1 %}s{% endif %} here{% endif %}{% elif not o.access %}You can't launch here{% elif o.cordoned %}Closed for maintenance{% elif not o.templates %}{% if o.askable %}Nothing approved for you yet{% else %}No apps offered{% endif %}{% elif not o.connected %}Agent not connected{% else %}Not taking sessions: safety checks failing{% endif %}</div>
+    </a></li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="empty">You don't have access to any site yet. <a href="/my?tab=sites#ask">Ask for an app</a>; the site's admins decide.</p>
+  {% endif %}
+</section>
+
+<section>
+  <h2>Session history</h2>
+  {% if sessions %}
+  {{ session_table(sessions) }}
+  {% else %}
+  <p class="empty">No sessions yet. Pick an app above to launch one.</p>
+  {% endif %}
+</section>
+<p class="hint">You run as your own account at each site (its identity map decides). Sessions keep running until you stop them. Need another app, size or site? <a href="/my?tab=sites#ask">Ask for it</a>.</p>
+{% endblock %}

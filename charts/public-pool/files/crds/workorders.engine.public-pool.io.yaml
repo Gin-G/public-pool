@@ -1,4 +1,4 @@
-# Public Pool — WorkOrder CRD (engine). Phase 0: schema only.
+# Public Pool — WorkOrder CRD (engine). (design) Schema only: nothing writes these objects yet.
 # A work order pulled from the hub, signature-verified and accepted by local
 # policy, materialized by the agent. Spec is immutable. The payload is opaque to
 # the engine; product controllers handle it by payloadType (e.g. session.v1).

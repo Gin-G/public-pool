@@ -6,7 +6,7 @@ role: hub+site
 
 global:
   clusterName: onprem-1
-  baseDomain: pool.example.edu
+  baseDomain: example.org
 
 images:
   hub:       { tag: "0.1.0" }
@@ -22,14 +22,14 @@ dependencies:
 
 engine:
   hub:
-    publicURL: https://pool.pool.example.edu
+    publicURL: https://pool.example.org
     bootstrapOperators: ["TODO-operator-sub"]
     signing:
-      recoveryPublicKeyRef: { name: public-pool-recovery-key }   # public half only; see public-pool-src/docs/security/credentials.md C5
+      recoveryPublicKeyRef: { name: public-pool-recovery-key }   # public half only
     database: { mode: bundled, bundled: { size: 20Gi } }
   site:
     name: onprem-1
-    hubURL: https://pool-agents.pool.example.edu
+    hubURL: https://pool-agents.example.org
 
 platform:
   storage:
@@ -40,7 +40,7 @@ platform:
     tls:
       certManager:
         enabled: true
-        # DNS-01 is needed for the *.sessions wildcard. Create this issuer yourself.
+        # DNS-01 is needed for the wildcard certificate that covers the sessions hosts. Create this issuer yourself.
         issuerRef: { kind: ClusterIssuer, name: letsencrypt-dns01 }
   networkPolicy:
     # The bundled Traefik (dependencies.ingress) runs in this release's namespace (ADR-0028 §5).
@@ -51,25 +51,16 @@ platform:
 
 publicPool:
   auth:
-    provider: cilogon
+    provider: oidc
+    issuer: https://idp.example.org     # replace with your OIDC provider's issuer URL
     existingSecret: hub-oidc
   identityMapping:
     provider: static
     static:
       ref: { kind: Secret, name: identity-map, key: map.yaml }
-  datasets:
-    - id: example-nfs-dataset
-      title: "Example NFS dataset"
-      size: 5Ti
-      access: { rule: group, group: example-readers }
-      sentinel: README
-      mount:
-        type: nfs
-        readOnly: true
-        nfs: { server: nfs.example.edu, path: /export/datasets/example }
 
 # Keys live in a bundled OpenBao (ADR-0023). Create its unseal key first:
-#   kubectl -n public-pool create secret generic rp-openbao-unseal --from-file=key=<(openssl rand 32)
+#   kubectl -n public-pool create secret generic pp-openbao-unseal --from-file=key=<(openssl rand 32)
 openbao:
   bundled:
-    unsealKeySecret: rp-openbao-unseal
+    unsealKeySecret: pp-openbao-unseal

@@ -1,81 +1,52 @@
-# Quickstart: Day-1 cluster → first session
+# Quickstart: one cluster, first session
 
-> Status: **Phase 0 draft.** Commands below describe the *intended* flow. They
-> don't work yet. Phase 1 makes this page true, and the CI end-to-end test
-> follows **only** this page, timed.
+> Status: rewritten on 2026-12-21 to match what the chart and hub do. Its
+> values file renders in CI, but nobody has yet followed this page start to
+> finish on a fresh cluster. To try Public Pool without DNS, certificates or an
+> identity provider of your own, use the scripted
+> [local k3s setup](../deploy/k3s-local/README.md), which does the same steps
+> and is tested.
 
-**Goal:** an admin with a Day-1 Kubernetes cluster has a researcher in a
-session next to that site's data **in under one day**.
+This installs a hub and a site on **one cluster** (`role: hub+site`), signs
+you in, and launches a session. The aim is under a day from a new cluster,
+most of it waiting for DNS or an identity provider.
 
-This page covers the homelab PoC shape: **one cluster, `role: hub+site`**. To
-join an existing pool as a site only, follow the same steps but skip 2 and 5,
-and get an invitation under **My sites** in the pool's hub console instead
-(see `docs/site-admin-guide.md`).
+To add another cluster to a pool that already exists, follow the
+[site admin guide](site-admin-guide.md) instead.
 
-> **No Kubernetes yet?** The planned quick-join path (ADR-0013) installs k3s,
-> walks you through datasets, identity, and sharing limits in a local web
-> wizard, and gets you to the join code with one command. It generates the same
-> values file this page builds by hand.
+Commands use the namespace `public-pool` and the release name `pp`, as the
+example values do.
 
-Binaries: `public-pool-agent` (site agent; `run`, `join`, `preflight`
-subcommands) and `public-pool` (operator/admin CLI). See ADR-0001.
+## 0. What you need
 
-## Time budget
+1. **A Kubernetes cluster** (1.31 or later) with cluster-admin access. One node is fine.
+   Its network plugin must enforce NetworkPolicy, and its container runtime
+   must be containerd 2.0+ or CRI-O 1.31+.
+2. **A default StorageClass.** `kubectl get storageclass` marks one `(default)`.
+3. **An ingress controller** that people and the cluster itself can reach over HTTPS.
+4. **A domain** you can add DNS records to.
+5. **An OIDC provider** where you can register a client: for example Keycloak,
+   Authentik, Dex, Okta, Entra ID or Google.
+6. `kubectl`, `helm` and `openssl` on your machine.
+7. **A released version** of the chart: see the
+   [releases page](https://github.com/Gin-G/public-pool/releases).
+   It pins its images, which pull without a login. Until there is one, build
+   the images and push them to a registry your cluster can pull from
+   ([`deploy/k3s-local/hub-setup.sh`](../deploy/k3s-local/hub-setup.sh) step 1
+   shows the commands), and install `charts/public-pool` from a checkout.
 
-| Step | What | Budget | Wall-clock note |
-|---|---|---|---|
-| 0 | Check prerequisites | 15 min | |
-| 1 | Register an OIDC client with CILogon | 15 min of work | **Start first.** Approval turnaround is outside your control. TODO(verify): typical CILogon client approval time. |
-| 2 | Choose how sessions are reached (ingress or tunnel) and DNS/TLS | 30 min | |
-| 3 | Prepare one dataset and an identity map | 45 min | Most real-world time goes here (see `docs/identity-mapping.md`). |
-| 4 | Create the offline recovery key and OpenBao's unseal key; write a values file from an example profile | 35 min | |
-| 5 | Run preflight | 15 min | Fix-and-rerun loop. Budget includes one retry. |
-| 6 | `helm install` | 15 min | |
-| 7 | Invite yourself, confirm the site's join code, and approve | 15 min | |
-| 8 | Log in, find the dataset, launch a terminal and code-server | 15 min | |
-| | **Total hands-on** | **~3 h 20 min** | Leaves most of a day for CILogon approval and debugging. |
+Below, `example.org` is your base domain and `homelab` your site's name.
 
-The Phase 1 CI test records the time for each step and fails if the total
-exceeds the budget (CI excludes step 1 and uses a test OIDC provider; see
-"CI variant" below).
+## 1. Register the hub with your OIDC provider
 
-## 0. Prerequisites (15 min)
+Create a confidential client (authorization code flow) with this redirect URI:
 
-You need **only** these:
-
-1. **A conformant Kubernetes cluster** you can `kubectl` into with
-   cluster-admin. One node is fine. TODO: minimum Kubernetes version, set in
-   ADR-0010.
-2. **A default StorageClass** that dynamically provisions (for the hub DB, if
-   bundled, and session scratch).
-3. **A way to serve HTTPS**: an ingress controller or Gateway API
-   implementation with a TLS certificate (cert-manager or an existing secret),
-   **or** none of that, by using the hub-proxied tunnel (only possible for a
-   site that joins a hub elsewhere; in `hub+site` mode the hub itself still
-   needs one HTTPS endpoint for the portal).
-4. **Outbound internet access** from the cluster to the hub URL and to your
-   image registry/mirror.
-5. **At least one dataset** to expose: an NFS export, a CephFS path, an S3
-   bucket, or (homelab only) a directory on the node.
-
-No cert-manager, ingress controller, policy engine, or Postgres operator is
-assumed. If your cluster is brand new and you want them, use
-`values-fresh.yaml` to install bundled ones (all off by default).
-
-Check:
-
-```bash
-kubectl version
-kubectl get storageclass          # one is marked (default)
-kubectl get ingressclass          # or: kubectl get gatewayclass
-helm version                      # TODO: minimum Helm version
+```text
+https://pool.example.org/auth/callback
 ```
 
-## 1. Register an OIDC client with CILogon (15 min hands-on)
-
-Register a client for the portal with redirect URI
-`https://<hub-host>/auth/callback` and the scopes public-pool needs (TODO,
-ADR: minimal scope set). Store the client ID and secret:
+The provider must release a **verified email**: people are added by it. Then
+store the client's ID and secret:
 
 ```bash
 kubectl create namespace public-pool
@@ -83,189 +54,129 @@ kubectl -n public-pool create secret generic hub-oidc \
   --from-literal=client-id=... --from-literal=client-secret=...
 ```
 
-TODO(verify): CILogon's registration process, whether ACCESS can be preset or
-restricted as the IdP, and whether non-public (LAN-only) redirect URIs are
-accepted. The hub only needs to be reachable **from the browser** for the OIDC
-redirect flow, not from CILogon, but registration policy may still require a
-public host name.
+## 2. DNS and TLS
 
-## 2. Session reachability, DNS, and TLS (30 min)
+Point these names at your ingress controller:
 
-Pick one `platform.ingress.mode`:
+| Name | For |
+|---|---|
+| `pool.example.org` | People: the console and launch pages |
+| `pool-agents.example.org` | Site agents |
+| `pool-sessions-homelab.example.org` | Sessions at the site `homelab` (one name per site) |
 
-| Mode | Use when | Needs |
-|---|---|---|
-| `ingress` | You have an ingress controller | Ingress class; wildcard DNS `*.sessions.<baseDomain>` → ingress; wildcard TLS (cert-manager DNS-01 or an existing secret) |
-| `gatewayAPI` | You use Gateway API | Same, via a Gateway listener |
-| `hubTunnel` | Site has no inbound access (NAT, Codespaces) | Nothing inbound at the site; the hub needs wildcard DNS/TLS for session hosts instead |
+They must also resolve inside the cluster, since the site's agent connects to
+the hub by name. Browser challenges (such as Cloudflare's Bot Fight Mode) must
+be off for the agent host.
 
-Sessions get **one host name per session** (security requirement, threat model
-T-4), which is why wildcard DNS/TLS is needed somewhere: at the site in direct
-mode, or at the hub in tunnel mode. *(ADR-0003)*
-
-The hub also needs two names: `pool.<baseDomain>` for people (portal and API)
-and `pool-agents.<baseDomain>` for site agents. They are kept apart so agent
-and user traffic get separate rules and limits. Hub-internal operations have no
-public name at all. *(ADR-0012)*
-
-Homelab: a wildcard record on your LAN DNS and a cert-manager DNS-01 issuer, or
-a self-signed wildcard certificate you trust in your browser.
-
-## 3. Prepare one dataset and an identity map (45 min)
-
-### 3a. Dataset
-
-Add a catalog entry to your values (full schema in `docs/datasets.md`):
-
-```yaml
-publicPool:
-  datasets:
-    - id: sample-era5-subset
-      title: "ERA5 subset (sample)"
-      description: "Small sample for testing"
-      size: "20Gi"
-      access: { rule: public }
-      mount:
-        type: hostPath              # homelab only; nfs | cephfs | s3 | pvc | hostPath
-        hostPath: { path: /srv/data/era5-sample }
-        readOnly: true
-      sentinel: README.txt          # preflight stats this file to check ownership/readability
-```
-
-### 3b. Identity map
-
-Write a static identity map for yourself (and any test users) and load it:
+A certificate for `*.example.org` covers them all. If you have the files:
 
 ```bash
-kubectl -n public-pool create configmap identity-map --from-file=map.yaml=identity-map.yaml
+kubectl -n public-pool create secret tls pool-wildcard-tls --cert=tls.crt --key=tls.key
 ```
 
-Start from `examples/identity-map.yaml`. You need your CILogon `sub`. TODO:
-the portal will show it on a "who am I" page after first login; until you have
-it, you can add it after step 8 and retry. Read `docs/identity-mapping.md` §8
-before using real NFS data.
+With cert-manager, set `platform.ingress.tls.certManager` instead
+([chart values](chart-values.md)); a wildcard needs a DNS-01 issuer.
 
-## 4. Recovery key and values file (35 min)
+## 3. Database and keys
 
-Create the pool's **offline recovery key** on your own machine, not on the
-cluster. It is only used if the hub is ever compromised, to revoke its signing
-keys at every site ([credentials.md](https://github.com/Gin-G/public-pool-src/blob/main/docs/security/credentials.md) C5). Keep the
-private half somewhere safe and offline (at minimum an encrypted file with a
-passphrase; a hardware token is better).
+Install the CloudNativePG operator, which runs the hub's Postgres:
 
 ```bash
-public-pool recovery-key init --out ~/public-pool-recovery   # prompts for a passphrase
-kubectl -n public-pool create configmap public-pool-recovery-key \
-  --from-file=recovery.pub=$HOME/public-pool-recovery/recovery.pub   # public half only
+helm repo add cnpg https://cloudnative-pg.github.io/charts
+helm install cnpg cnpg/cloudnative-pg -n cnpg-system --create-namespace --wait
 ```
 
-Create the unseal key for the bundled OpenBao, which holds the hub's and the
-site's signing keys and never lets them out ([openbao.md](openbao.md)):
+(To use a Postgres you already run, set `engine.hub.database.mode: external`
+and `existingSecret` to a Secret with its `uri`.)
+
+Create the key that unseals the bundled OpenBao, which holds the hub's and the
+site's signing keys ([openbao.md](openbao.md)). Losing it means losing them:
 
 ```bash
-kubectl -n public-pool create secret generic rp-openbao-unseal --from-file=key=<(openssl rand 32)
+kubectl -n public-pool create secret generic pp-openbao-unseal --from-file=key=<(openssl rand 32)
 ```
 
-Then the values file:
+Create the pool's **recovery key** on your own machine, and put only the
+public half on the cluster. Keep the private half offline: sites pin this key
+when they join. **(design)** Using it to revoke a compromised hub's keys isn't
+built yet.
+
+```bash
+openssl genpkey -algorithm ed25519 -aes256 -out recovery.key    # asks for a passphrase
+openssl pkey -in recovery.key -pubout -out recovery.pub
+kubectl -n public-pool create configmap public-pool-recovery-key --from-file=recovery.pub
+```
+
+## 4. Values
 
 ```bash
 cp charts/public-pool/examples/single-node.yaml my-values.yaml
-$EDITOR my-values.yaml   # baseDomain, hub publicURL, bootstrapOperators, OIDC secret, ingress, dataset, identity map
 ```
 
-Every key is documented in `docs/chart-values.md`.
+Edit it:
 
-## 5. Preflight (15 min)
+- `global.baseDomain`, `engine.hub.publicURL` and `engine.site.hubURL`: your domain;
+- `engine.site.name` and `global.clusterName`: your site's name;
+- `publicPool.auth.issuer`: your OIDC provider's issuer URL;
+- `platform.ingress.className` and, if your controller isn't k3s's Traefik,
+  `platform.networkPolicy.components.ingressController`: the only pods let
+  through to the hub;
+- `images.*`: the `repository` and `tag` you pushed for `hub`, `agent`,
+  `services` and `desktop`;
+- `engine.site.capacity.flavors`: the sizes you want to offer.
 
-Run the same checks the agent runs at startup, **before** installing:
+Every key is in [chart-values.md](chart-values.md).
 
-```bash
-job=$(helm template rp charts/public-pool -f my-values.yaml --show-only templates/site/preflight-job.yaml \
-  | kubectl apply -f - -o name | grep '^job')
-kubectl -n public-pool logs -f "$job"   # <release>-public-pool-preflight-<hash>
-```
+The example gives each person a uid of their own on your cluster
+(`identityMapping.provider: allocate`). If people have accounts at your site
+already, use `static` ([identity-mapping.md](identity-mapping.md)).
 
-(Or run `public-pool-agent preflight --values my-values.yaml` with a
-kubeconfig.) It checks: Kubernetes version, StorageClasses exist **and
-provision**, ingress class/Gateway, the cert-manager issuer (if used), that
-NetworkPolicy is **enforced**, that the hub is reachable, that DNS resolves,
-that **each dataset mounts in a test pod** with correct ownership, and that the
-identity map loads. See `docs/preflight.md`.
-
-Anything that fails is reported. A failing dataset or interface won't be
-advertised even if you install anyway.
-
-## 6. Install (15 min)
+## 5. Install
 
 ```bash
-helm install rp charts/public-pool -n public-pool -f my-values.yaml
+helm install pp oci://ghcr.io/gin-g/public-pool --version <X.Y.Z> -n public-pool -f my-values.yaml
 kubectl -n public-pool get pods -w
 ```
 
-## 7. Enroll the site to its own hub (15 min)
+## 6. Become the operator and approve your site
 
-Even in `hub+site` mode the site goes through the normal enrollment flow, so the
-PoC exercises the same path as every other site.
-
-Everything happens in the hub console at `https://<hub-host>/`, signed in
-([ADR-0014](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0014-site-admin-sign-in.md)). Here you are both the pool
-operator and the site admin.
-
-1. **Invite.** As operator, invite your own account (email or OIDC subject)
-   for site `homelab`. The invitation appears under **My sites** with the
-   values to install (`engine.site.name`, `engine.site.hubURL`,
-   `engine.site.hubTrust.recoveryKeyFingerprint`); nothing secret is copied
-   out of the hub.
-2. **Get the join code.** After preflight the agent prints a short code:
+1. Open `https://pool.example.org/` and sign in. A new hub has no operators,
+   so it lets anyone sign in until it has one: do this straight away.
+2. Copy your **subject** from the top of **My sites**, set
+   `engine.hub.bootstrapOperators: ["<subject>"]` in your values, and run
 
    ```bash
-   kubectl -n public-pool logs deploy/rp-public-pool-agent | grep code
-   # ... msg="to join the pool, sign in at https://<hub-host>/join and enter this code; ..." code=WDJB-MJHT site=homelab
+   helm upgrade pp oci://ghcr.io/gin-g/public-pool --version <X.Y.Z> -n public-pool -f my-values.yaml
    ```
 
-   A code lasts 10 minutes; the agent prints a new one when it expires.
-3. **Confirm.** Open `https://<hub-host>/join`, enter the code, check the
-   cluster's details (its `kube-system` namespace UID:
-   `kubectl get namespace kube-system -o jsonpath='{.metadata.uid}'`), and
-   confirm. Only now does a join request exist.
-4. **Approve.** As operator, open the join request in the console and approve
-   it. It shows who confirmed it; there is no fingerprint to compare.
+3. Reload the console. You are now an operator, and a join request marked
+   **this hub's own cluster** is waiting. Open it and **Approve**. The hub's
+   own cluster needs no invitation or code;
+   every other site needs both.
 
-The operator CLI (`public-pool invite create --site homelab --for EMAIL`,
-`public-pool site approve homelab`) is planned, not built.
+## 7. First session
 
-After approval the agent renews its own credentials automatically (15-minute
-access tokens, key rotated weekly). There is nothing to rotate by hand.
+1. The site must be `Ready`: its page in the console lists any failing
+   [preflight](preflight.md) check. No session runs until all pass.
+2. Open **Launch**, pick **Terminal**, a size, and launch. The first start
+   downloads the image.
+3. **Open** it, look around, and **Stop** it.
 
-There is **no auto-enrollment**, in any mode, including `hub+site` and CI. A
-join request exists only when an invited person signs in and confirms the
-cluster's code, and it stays pending until an operator approves it. CI drives
-the same steps with Dex users.
+## Next
 
-## 8. First session (15 min)
-
-1. Open `https://<hub-host>/`, log in with CILogon (ACCESS IdP).
-2. Search "ERA5"; the dataset shows site **homelab**, status green.
-3. Launch **Terminal**, then **code-server**.
-4. In the session: `id` shows your mapped UID/GIDs with names; `ls -l /data/sample-era5-subset` shows real owners (not `nobody`).
-5. Stop the session from "My sessions" (or let it idle out: 2h with nothing sent from the browser, by default; ADR-0033).
-
-Record the step timings in `docs/pilot-log.md`. The hub also records install →
-first session automatically.
-
-## CI variant (Phase 1)
-
-`deploy/kind/` runs this page on fresh kind clusters (one hub, two sites) with:
-a test OIDC provider in place of CILogon (`publicPool.auth.provider: oidc`;
-TODO: confirm acceptable), `hostPath` sample datasets, and the `ingress` mode on
-the hub plus `hubTunnel` on one site. Each step is timed and the job fails over
-budget.
+- **Let people in:** Operator console → **People** → **Add someone**, with
+  the sites they may use. Send them the [user guide](user-guide.md).
+- **Add another cluster:** invite its admin from the operator console and send
+  them the [site admin guide](site-admin-guide.md).
+- **Choose what your site hosts:** [session templates](site-admin-guide.md#session-templates).
 
 ## If something goes wrong
 
 | Symptom | Look at |
 |---|---|
-| Dataset not listed | `kubectl -n public-pool get siteoffer -o yaml` → preflight conditions |
-| Files owned by `nobody` | `docs/identity-mapping.md` §8 F2 |
-| Launch rejected: `unmapped` | Your `sub` isn't in the identity map |
-| Session URL doesn't load | DNS/TLS for session hosts; ingress mode |
+| `helm install` refuses | The message names the value that's missing |
+| Hub pod doesn't start | `kubectl -n public-pool logs deploy/pp-public-pool-hub`: usually the database, or an issuer it can't reach |
+| Sign-in fails | The redirect URI, and that `issuer` matches the provider's exactly |
+| No join request appears | `kubectl -n public-pool logs deploy/pp-public-pool-agent`: preflight, or the agent can't reach `pool-agents.example.org` from inside the cluster |
+| Site isn't `Ready` | Its page in the console names the check; often the network plugin doesn't enforce NetworkPolicy |
+| Session page doesn't load | DNS and certificate for `pool-sessions-<site>` |

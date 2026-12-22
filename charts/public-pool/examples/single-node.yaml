@@ -4,14 +4,14 @@
 # distributions ship; TODO(verify) for your distribution).
 #
 # Before installing, create in namespace public-pool:
-#   - Secret hub-oidc        (client-id, client-secret from CILogon)
-#   - Secret hub-db          (uri: postgres://...)  — see note on database below
-#   - Secret pool-wildcard-tls (TLS for pool.<domain>, pool-agents.<domain>, *.sessions.<domain>)
-#   - ConfigMap identity-map (map.yaml; see examples/identity-map.yaml)
+#   - Secret hub-oidc        (client-id, client-secret from your OIDC provider)
+#   - Secret pool-wildcard-tls (a TLS certificate for *.<baseDomain>)
+#   - Secret pp-openbao-unseal (32 random bytes)
 #   - ConfigMap public-pool-recovery-key (recovery.pub: PUBLIC half of the offline
-#     recovery key from `public-pool recovery-key init`; quickstart step 4)
-# After install, invite yourself in the hub console, confirm the agent's join
-# code at /join, and approve it (quickstart step 7). There is no auto-enrollment.
+#     recovery key)
+# and install the CloudNativePG operator for the bundled database.
+# After install, approve "this hub's own cluster" in the operator console
+# (ADR-0015).
 
 role: hub+site
 
@@ -29,14 +29,14 @@ images:
 engine:
   hub:
     publicURL: https://pool.home.example.org
-    bootstrapOperators: ["TODO-your-cilogon-sub"]  # shown at /api/v1/me after first login
+    bootstrapOperators: []              # sign in, copy your subject from My sites, set it here, helm upgrade
     signing:
-      recoveryPublicKeyRef: { name: public-pool-recovery-key }   # public half only; see public-pool-src/docs/security/credentials.md C5
+      recoveryPublicKeyRef: { name: public-pool-recovery-key }   # public half only
     database:
-      # Phase 1 needs some Postgres. External keeps the node free of operators.
-      # TODO(ADR-0011): decide whether single-node pools gets a single-pod "embedded" mode.
-      mode: external
-      existingSecret: hub-db
+      # Needs the CloudNativePG operator. To use a Postgres you already run:
+      # mode: external, existingSecret: <a Secret with a `uri` key>.
+      mode: bundled
+      bundled: { size: 5Gi }
   site:
     name: single-node
     # The agent uses the same outbound path as any remote site.
@@ -65,31 +65,20 @@ platform:
 
 publicPool:
   auth:
-    provider: cilogon
+    provider: oidc
+    issuer: https://idp.example.org     # replace with your OIDC provider's issuer URL
     existingSecret: hub-oidc
-    accessIdP: true
   identityMapping:
-    provider: static
-    static:
-      ref: { kind: ConfigMap, name: identity-map, key: map.yaml }
-  datasets:
-    - id: sample-era5-subset
-      title: "ERA5 subset (sample)"
-      description: "Small local sample for a single-node pool"
-      size: 20Gi
-      access: { rule: public }
-      sentinel: README.txt
-      mount:
-        type: hostPath                  # homelab/CI only
-        readOnly: true
-        hostPath: { path: /srv/data/era5-sample }
+    # Everyone you let in gets their own uid on their first launch. Use `static`
+    # if your users have accounts at your site (docs/identity-mapping.md §4.2).
+    provider: allocate
   sessions:
     interfaces: [terminal, codeServer, desktop]
     idleTimeout: 2h
     maxLifetime: 24h
 
 # Keys live in a bundled OpenBao (ADR-0023). Create its unseal key first:
-#   kubectl -n public-pool create secret generic rp-openbao-unseal --from-file=key=<(openssl rand 32)
+#   kubectl -n public-pool create secret generic pp-openbao-unseal --from-file=key=<(openssl rand 32)
 openbao:
   bundled:
-    unsealKeySecret: rp-openbao-unseal
+    unsealKeySecret: pp-openbao-unseal

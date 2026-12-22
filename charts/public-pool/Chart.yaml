@@ -1,11 +1,11 @@
-# Public Pool Helm chart (ADR-0010). Released charts (public-pool-src/docs/releasing.md) carry
+# Public Pool Helm chart (ADR-0010). Released charts carry
 # version and appVersion from the git tag, and pin the hub and agent images by
 # digest in their default values.
 apiVersion: v2
 name: public-pool
 description: >-
-  Public Pool: one front door for researchers to launch a terminal or UI
-  next to large datasets on independently operated Kubernetes clusters.
+  Public Pool: connect Kubernetes clusters in different places into one pool
+  and run remote workloads on them, with OIDC sign-in deciding who can use what.
 type: application
 version: 0.1.0
 appVersion: "0.1.0"
@@ -15,11 +15,10 @@ kubeVersion: ">=1.31.0-0"
 home: https://github.com/Gin-G/public-pool
 sources:
   - https://github.com/Gin-G/public-pool
-  - https://github.com/Gin-G/public-pool-src
-keywords: [research, interactive, sessions, datasets, federation, jupyter, code-server]
+keywords: [multi-cluster, federation, oidc, remote-workloads, interactive, sessions, code-server, desktop]
 maintainers:
   - name: Public Pool maintainers
-    url: https://github.com/Gin-G/public-pool-src
+    url: https://github.com/Gin-G/public-pool
 
 # Optional bundled dependencies. ALL are off by default (brownfield-safe) and
 # only turned on by values-fresh.yaml or an explicit `dependencies.<x>.install`.

@@ -1,0 +1,58 @@
+{{define "content"}}
+{{$csrf := .Session.CSRF}}
+{{with .Data}}
+<p class="back"><a href="/?tab=requests">← Requests &amp; invitations</a></p>
+<h1>Join request from <em>{{.SiteName}}</em></h1>
+<dl class="fields">
+  <dt>State</dt><dd><span class="state {{.State}}">{{.State}}</span></dd>
+  <dt>Confirmed by</dt><dd>{{if .Local}}this hub's own cluster (no invitation needed){{else}}{{with .ConfirmedBy}}{{.}}{{else}}—{{end}}{{end}}</dd>
+  <dt>Requested</dt><dd>{{ts .RequestedAt}} ({{ago .RequestedAt}})</dd>
+  <dt>Expires</dt><dd>{{ts .ExpiresAt}} ({{until .ExpiresAt}})</dd>
+  {{with .AgentVersion}}<dt>Agent version</dt><dd>{{.}}</dd>{{end}}
+  {{with .KubernetesVersion}}<dt>Kubernetes</dt><dd>{{.}}</dd>{{end}}
+  {{with .ClusterID}}<dt>Cluster ID</dt><dd><code>{{.}}</code> <span class="hint">(kube-system namespace UID)</span></dd>{{end}}
+  {{with .Source}}<dt>Asked from</dt><dd><code>{{.}}</code></dd>{{end}}
+  <dt>Key fingerprint</dt><dd><code class="fp">{{.Thumbprint}}</code></dd>
+  {{with .DecidedBy}}<dt>Decided by</dt><dd>{{.}}</dd>{{end}}
+  {{with .Note}}<dt>Note</dt><dd>{{.}}</dd>{{end}}
+</dl>
+
+{{with .Preflight}}
+<section>
+<h2>Preflight at the site <span class="phase {{.Phase}}">{{.Phase}}</span></h2>
+<table>
+  <tr><th>Check</th><th>Result</th><th>Reason</th></tr>
+  {{range .Checks}}<tr><td><code>{{.ID}}</code></td><td><span class="result {{.Result}}">{{.Result}}</span></td><td>{{.Reason}}</td></tr>{{end}}
+</table>
+</section>
+{{end}}
+
+{{if eq .State "pending"}}
+<section>
+<h2>Approve</h2>
+{{if .Local}}
+<p><strong>This is the hub's own cluster</strong> (installed with <code>role: hub+site</code>). It needs no invitation; approving adds it to the pool and makes you its contact.</p>
+{{else}}
+<p>{{with .ConfirmedBy}}<strong>{{.}}</strong> signed in and confirmed that this cluster is theirs, using the invitation you gave them.{{else}}Nobody confirmed this cluster.{{end}}
+Approving adds it to the pool and makes them its contact.</p>
+{{end}}
+<form method="post" action="/requests/{{.ID}}/approve" class="stack">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <input type="hidden" name="return" value="/requests/{{.ID}}">
+  <label>Note (optional) <input name="note" maxlength="500"></label>
+  <button type="submit">Approve {{.SiteName}}</button>
+</form>
+</section>
+
+<section>
+<h2>Reject</h2>
+<form method="post" action="/requests/{{.ID}}/reject" class="stack">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <input type="hidden" name="return" value="/requests/{{.ID}}">
+  <label>Reason (optional, kept in the audit log) <input name="note" maxlength="500"></label>
+  <button type="submit" class="danger">Reject</button>
+</form>
+</section>
+{{end}}
+{{end}}
+{{end}}

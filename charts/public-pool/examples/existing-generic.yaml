@@ -6,7 +6,7 @@ role: site
 
 global:
   clusterName: example-site
-  baseDomain: k8s.example.edu
+  baseDomain: k8s.example.org
   imageRegistry: ""                     # set to your mirror if pulls must go through it
   imagePullSecrets: []
 
@@ -18,7 +18,7 @@ engine:
   site:
     # Shown with your invitation under My sites: the hub's identity provider and client ID (ADR-0023).
     trust:
-      oidc: { issuers: [https://cilogon.org], audiences: [your-hub-client-id] }
+      oidc: { issuers: [https://idp.example.org], audiences: [your-hub-client-id] }
     name: example-site
     hubURL: https://pool-agents.example.org    # shown with your invitation under My sites in the hub console
     capacity:
@@ -50,28 +50,16 @@ platform:
   tenancy: namespaces
   scheduling:
     sessions:
-      nodeSelector: { node-role.example.edu/interactive: "true" }
+      nodeSelector: { node-role.example.org/interactive: "true" }
 
 publicPool:
   identityMapping:
     provider: static
     static:
       ref: { kind: Secret, name: identity-map, key: map.yaml }
-  datasets:
-    - id: example-climate-archive
-      title: "Example climate archive"
-      description: "Read-only NFS export"
-      size: 120Ti
-      access: { rule: group, group: climate-readers }
-      sentinel: .public-pool-sentinel
-      expectOwnerUID: 30010             # preflight fails (dataset hidden) if files show as 65534
-      mount:
-        type: nfs
-        readOnly: true
-        nfs: { server: nfs.example.edu, path: /export/climate }
 
 # Keys live in a bundled OpenBao (ADR-0023). Create its unseal key first:
-#   kubectl -n public-pool create secret generic rp-openbao-unseal --from-file=key=<(openssl rand 32)
+#   kubectl -n public-pool create secret generic pp-openbao-unseal --from-file=key=<(openssl rand 32)
 openbao:
   bundled:
-    unsealKeySecret: rp-openbao-unseal
+    unsealKeySecret: pp-openbao-unseal

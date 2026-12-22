@@ -18,6 +18,7 @@ metadata:
     {{- include "public-pool.labels" . | nindent 4 }}
     app.kubernetes.io/component: services
 automountServiceAccountToken: false
+{{- include "public-pool.hubPDB" (dict "root" . "name" $name "component" "services") }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -28,7 +29,7 @@ metadata:
     {{- include "public-pool.labels" . | nindent 4 }}
     app.kubernetes.io/component: services
 spec:
-  replicas: 1
+  replicas: {{ $v.engine.hub.replicas }}
   selector:
     matchLabels:
       {{- include "public-pool.selectorLabels" . | nindent 6 }}
@@ -50,16 +51,17 @@ spec:
       {{- include "public-pool.imagePullSecrets" . | nindent 6 }}
       securityContext:
         {{- include "public-pool.podSecurityContext" . | nindent 8 }}
+      {{- include "public-pool.spread" (dict "root" . "component" "services") | nindent 6 }}
       containers:
         - name: services
           image: {{ include "public-pool.image" (dict "img" $v.images.services "root" .) }}
           imagePullPolicy: {{ $v.images.services.pullPolicy }}
           env:
-            - { name: RP_HUB_INTERNAL_URL, value: {{ printf "http://%s-internal.%s.svc" (include "public-pool.hubName" .) $sys | quote }} }
-            - { name: RP_PUBLIC_URL, value: {{ $v.engine.hub.publicURL | quote }} }
-            - { name: RP_DISPLAY_NAME, value: {{ $v.engine.hub.displayName | quote }} }
-            - { name: RP_TOKEN_FILE, value: /var/run/secrets/public-pool/hub/token }
-            - { name: RP_METRICS_PORT, value: "9090" }
+            - { name: PP_HUB_INTERNAL_URL, value: {{ printf "http://%s-internal.%s.svc" (include "public-pool.hubName" .) $sys | quote }} }
+            - { name: PP_PUBLIC_URL, value: {{ $v.engine.hub.publicURL | quote }} }
+            - { name: PP_DISPLAY_NAME, value: {{ $v.engine.hub.displayName | quote }} }
+            - { name: PP_TOKEN_FILE, value: /var/run/secrets/public-pool/hub/token }
+            - { name: PP_METRICS_PORT, value: "9090" }
           ports:
             - { name: http, containerPort: 8000 }
             - { name: metrics, containerPort: 9090 }   # docs/metrics.md; not routed by the Ingress

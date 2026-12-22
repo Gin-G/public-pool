@@ -1,6 +1,5 @@
 {{- /*
-Identity mapping provider wiring. static: mounts publicPool.identityMapping.static.ref (ConfigMap or Secret owned by the admin; the chart never creates it).
+The static identity map: the agent reads publicPool.identityMapping.static.ref (ConfigMap or Secret owned by the admin; the chart never creates it).
 
-Phase 0 stub: renders nothing. See ADR-0004, docs/identity-mapping.md.
-TODO: ldap / accountAPI provider config.
+Renders nothing. See ADR-0004, docs/identity-mapping.md.
 */ -}}

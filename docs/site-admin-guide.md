@@ -1,24 +1,27 @@
 # Site admin guide
 
-> Status: **Phase 0 draft.** Describes intended behavior.
+You run a Kubernetes cluster and want to offer some of it through a Public
+Pool. You keep full control: what runs there, how much of it, who may use it,
+and whether you stay. The hub never gets access to your cluster; your site's
+agent connects out to it.
 
-You run a Kubernetes cluster next to data your researchers want, and you want to
-offer it through a Public Pool. You keep full control: what data, how much
-capacity, who, and whether you stay.
+Running a site means running other people's programs on your hardware, from
+your internet address. They are unprivileged, cut off from your network, and
+time-limited, but they share your nodes' kernel. Let in people you'd trust
+with that.
 
 ## Before you start
 
-- Read [quickstart.md](quickstart.md) (the same steps, with time budgets).
-- Sign in to the hub console (CILogon in production, usually with your
-  institution's account) and get an **invitation** for your site name: ask to
-  host a site under **My sites**, or have the pool operator invite you by
-  email. The invitation is issued to you and waits under My sites with the
+- Your cluster needs what [quickstart.md](quickstart.md) step 0 lists, except
+  the domain, the ingress controller and the OIDC provider: with
+  `platform.ingress.mode: hubTunnel`, sessions are reached through the hub.
+- Sign in to the pool's hub console and get an **invitation** for your site
+  name: ask to host a site under **My sites**, or have the pool operator invite
+  you by email. The invitation is issued to you and waits under My sites with the
   values to install
   (`engine.site.name`, `engine.site.hubURL`,
   `engine.site.hubTrust.recoveryKeyFingerprint`). Nothing secret is sent to
   you. Without an invitation, your cluster can't join.
-- Pick one dataset to start with, and someone whose account at your site you can
-  map (yourself).
 
 ## Tasks
 
@@ -27,37 +30,35 @@ capacity, who, and whether you stay.
 1. Write a values file from an example (`charts/public-pool/examples/`):
    `existing-generic.yaml` for a running cluster, `fresh-kind.yaml` /
    `fresh-bare-metal.yaml` for a new one.
-2. Run preflight: `public-pool-agent preflight --values my-values.yaml`. Fix
-   the blocking failures.
-3. Add the values from your invitation. They include `engine.site.trust.oidc`
+2. Add the values from your invitation. They include `engine.site.trust.oidc`
    (the hub's identity provider and client ID): your site checks every
-   launch's sign-in with that provider itself ([ADR-0023](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0023-security-hardening.md)).
+   launch's sign-in with that provider itself.
    Set up OpenBao for the site key ([openbao.md](openbao.md)): either create
    the bundled one's unseal key,
-   `kubectl -n public-pool create secret generic rp-openbao-unseal --from-file=key=<(openssl rand 32)`
-   with `openbao.bundled.unsealKeySecret: rp-openbao-unseal`, or point
+   `kubectl -n public-pool create secret generic pp-openbao-unseal --from-file=key=<(openssl rand 32)`
+   with `openbao.bundled.unsealKeySecret: pp-openbao-unseal`, or point
    `openbao.mode: external` at one you run. Then
-   `helm install rp charts/public-pool -n public-pool -f my-values.yaml`
-4. Get the agent's **join code** (e.g. `WDJB-MJHT`):
-   `kubectl -n public-pool logs deploy/rp-public-pool-agent | grep code`
+   `helm install pp oci://ghcr.io/gin-g/public-pool --version <X.Y.Z> -n public-pool -f my-values.yaml`
+3. Get the agent's **join code** (e.g. `WDJB-MJHT`). The agent runs
+   [preflight](preflight.md) first and gives no code while a blocking check
+   fails; its log says which:
+   `kubectl -n public-pool logs deploy/pp-public-pool-agent | grep code`
    A code lasts 10 minutes; the agent prints a new one when it expires.
-5. Open `https://<hub>/join`, sign in, and enter the code. Check that the
+4. Open `https://<hub>/join`, sign in, and enter the code. Check that the
    cluster shown is yours (compare its `kube-system` namespace UID with
    `kubectl get namespace kube-system -o jsonpath='{.metadata.uid}'`), pick
    your invitation, and confirm. Once approved, you are the site's contact.
-6. A pool operator approves the join request. Until then your site is
+5. A pool operator approves the join request. Until then your site is
    `Pending`; the agent finishes joining on its own.
 
 Details: [site-enrollment.md](site-enrollment.md).
 
-### Publish a dataset
-
-**(design)** Datasets aren't built yet: entries under `publicPool.datasets`
-([datasets.md](datasets.md)) aren't mounted or advertised.
-
 ### Map users
 
-Phase 1: maintain the static map ([identity-mapping.md §4.1](identity-mapping.md)).
+With `publicPool.identityMapping.provider: allocate` there is nothing to do:
+each person gets their own uid on their first launch. If people have accounts at
+your site, use `static` and maintain the map
+([identity-mapping.md §4.1](identity-mapping.md)).
 Users find their pool `sub` under **My sites** in the hub console. Bump
 `version` on every change. Preflight (`PF-IDMAP-LOAD`) rejects a map with
 duplicate subs, usernames or uids, or uids below `uidFloor`.
@@ -65,28 +66,53 @@ duplicate subs, usernames or uids, or uids below `uidFloor`.
 **(design)** Dry run: `public-pool identity resolve --sub <sub>` (the CLI is
 a stub).
 
+### Approve who may launch what
+
+Your site's page in the hub console, **Access** tab:
+
+- **Give someone access** by email, and tick the apps and sizes they may launch:
+  VS Code at `small` (2 CPU, 8 GB), say, and not Steam. **Any size** and
+  **Every app** also cover ones you add later. With nothing ticked they can
+  sign in and ask.
+- **Asking for access** lists what people want. **Approve** gives exactly the
+  app and size they asked for.
+- **Change** what someone may launch in the table of people. Sessions of
+  theirs that the change no longer covers are stopped.
+- **Remove** takes away everything and stops their sessions here. A pool
+  operator can't add them back.
+
+Only your site's admins can approve. Pool operators can add someone to your
+site without approvals, or make someone a site admin, themselves included, and
+may launch here unless you remove them. Your list of people shows it. Site admins may launch anything here.
+
+People may keep settings files at the hub, such as `.bashrc`, that are written
+into their sessions here.
+They run as that person, inside their own session, like anything else they type.
+
+The hub checks approvals; your agent doesn't know them. For limits that hold
+even if the hub is compromised, use the values below.
+
 ### Set local policy
 
 | Want | Value |
 |---|---|
 | Only certain users | `engine.site.policy.allowUsers` (pool subjects); the agent refuses anyone else |
 | Block a user | `engine.site.policy.denyUsers`; checked by the agent on every launch |
-| Only people your identity provider says belong (a group, an allocation), whatever the hub decides | `engine.site.policy.requiredClaimValues`, e.g. `{ isMemberOf: [CO:COU:pool-users] }`; the agent checks the sign-in it verified itself (ADR-0030) |
+| Only people your identity provider says belong (a group), whatever the hub decides | `engine.site.policy.requiredClaimValues`, e.g. `{ isMemberOf: [CO:COU:pool-users] }`; the agent checks the sign-in it verified itself |
 | Read claims from the sign-in itself (e.g. email for the `allocate` provider) | `engine.site.policy.requiredClaims`; launches without them are refused |
-| Run your own version of a template's image (one you've reviewed, or kept back) | `publicPool.sessions.imagePins`, e.g. `[quay.io/jupyter/scipy-notebook:2026-11-30@sha256:…]`: runs whatever version the hub's template names; the hub console highlights the difference (ADR-0032) |
+| Run your own version of a template's image (one you've reviewed, or kept back) | `publicPool.sessions.imagePins`, e.g. `[quay.io/jupyter/scipy-notebook:2026-11-30@sha256:…]`: runs whatever version the hub's template names; the hub console highlights the difference |
 | Run nothing the hub chooses, even if it's compromised | `publicPool.sessions.pinnedOnly: true`: only your pins run; templates from other repositories aren't offered here |
 | Limit sizes | `engine.site.capacity.flavors` |
-| Limit concurrency | `engine.site.capacity.maxSessionsPerUser` (a pod-count quota per person). Site-wide totals: limits in the hub console (ADR-0022). **(design)** `capacity.maxSessions` isn't enforced |
-| How long sessions may sit idle, and run in all | Your site's **Limits** tab in the hub console (otherwise the pool's default applies); to cap it whatever the hub says, `publicPool.sessions.idleTimeout` and `maxLifetime` (e.g. `12h`, `3d`). Your agent enforces them; wall time is the pod's `activeDeadlineSeconds` (ADR-0033) |
+| Limit concurrency | `engine.site.capacity.maxSessionsPerUser` (a pod-count quota per person). Site-wide totals: limits in the hub console. **(design)** `capacity.maxSessions` isn't enforced |
+| How long sessions may sit idle, and run in all | Your site's **Limits** tab in the hub console (otherwise the pool's default applies); to cap it whatever the hub says, `publicPool.sessions.idleTimeout` and `maxLifetime` (e.g. `12h`, `3d`). Your agent enforces them; wall time is the pod's `activeDeadlineSeconds` |
 | Close the internet to sessions | `platform.networkPolicy.sessions.internet: false` |
-| Let sessions reach HPC login nodes or other internal hosts | `platform.networkPolicy.sessions.allowedNetworks` (e.g. `{ name: hpc-login, cidr: 10.20.0.0/24, ports: [{ port: 22 }] }`). Sessions reach nothing on your cluster or private networks otherwise ([sessions.md](sessions.md#session-networks-adr-0023)). |
+| Let sessions reach a build server or other internal hosts | `platform.networkPolicy.sessions.allowedNetworks` (e.g. `{ name: build-server, cidr: 10.20.0.0/24, ports: [{ port: 22 }] }`). Sessions reach nothing on your cluster or private networks otherwise ([sessions.md](sessions.md#session-networks)). |
 | Let your admins add such networks in the hub console | `platform.networkPolicy.sessions.hubAllowedWithin`: the ranges they may open; the agent re-checks every entry |
 | Deny more ranges (public pod/node addresses) | `platform.networkPolicy.sessions.denyCIDRs`; `PF-SESSION-EGRESS` tells you if a cluster address is reachable |
 
 ### Maintenance, drain, leave, rejoin
 
-Your site's page in the hub console has a **Maintenance** tab
-([ADR-0024](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0024-site-lifecycle-and-maintenance.md)):
+Your site's page in the hub console has a **Maintenance** tab:
 
 - **Schedule maintenance:** a message, what happens (notice only; **cordon**:
   no new sessions; **drain**: also stop the sessions running here), when it
@@ -112,7 +138,7 @@ Your site's page in the hub console has a **Maintenance** tab
 When the hub's signing key rotates, your agent logs a warning ("the hub
 announced a new signing key") and accepts orders signed by the new key only 7
 days later; until then the hub signs your site's orders with the key you
-trust (ADR-0031). Rotation is weekly by default, so one pending key is normal.
+trust. Rotation is weekly by default, so one pending key is normal.
 Alert on `public_pool_agent_hub_keys_pending` rising when your pool's
 operators didn't rotate, and on the hub console flagging a key its own store
 didn't make: that's a compromised hub announcing its own key. Once the
@@ -125,11 +151,10 @@ Scale the agent to zero, or revoke the hub's trust from your side (design:
 someone who hasn't signed in recently: your site verifies each launch's sign-in
 with the identity provider. Refused orders show up as
 `public_pool_agent_work_orders_refused_total`. Running sessions keep running under your control.
-See [threat model T-1](https://github.com/Gin-G/public-pool-src/blob/main/docs/security/threat-model.md).
 
 ## Session templates
 
-Your site decides what it hosts ([ADR-0034](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0034-sites-own-templates.md)).
+Your site decides what it hosts.
 A template is a kind your agent runs plus an image. Two places define them:
 
 - **Your values** (`publicPool.sessions.templates`): run exactly as you
@@ -159,8 +184,7 @@ A template is a kind your agent runs plus an image. Two places define them:
   - `requireDigest` (default off): images must be pinned by digest.
 
   The hub runs as a separate party: if it were compromised, it could add a
-  console template here within those limits (see
-  [threat model T-1](https://github.com/Gin-G/public-pool-src/blob/main/docs/security/threat-model.md)).
+  console template here within those limits.
   To let the hub choose nothing, turn `console.enabled` off.
 
 Kinds (`publicPool.sessions.interfaces`, all on by default):
@@ -183,19 +207,20 @@ your cluster may still run it outside the pool.
 
 Your values also set:
 
-- `publicPool.sessions.imagePins` and `pinnedOnly`: the versions you run
-  ([ADR-0032](https://github.com/Gin-G/public-pool-src/blob/main/docs/adr/0032-site-image-pins.md)).
+- `publicPool.sessions.imagePins` and `pinnedOnly`: the versions you run.
 - `engine.site.capacity.flavors`: the sizes (CPU, memory, scratch, GPUs),
   and `maxSessionsPerUser`.
-- Your identity map decides who can run here, and as which account: someone
-  who isn't in it can't launch at your site.
+- Your identity map (`static`) decides who can run here, and as which account:
+  someone who isn't in it can't launch at your site. With `allocate`, anyone
+  the hub gives access to your site can; use `engine.site.policy.allowUsers` or
+  `requiredClaimValues` to decide for yourself.
 
 Sessions run in a per-user namespace (`namespaces.sessionPrefix` + the
-person's username at your site, e.g. `rp-s-jdoe`), under Pod Security
+person's username at your site, e.g. `pp-s-jdoe`), under Pod Security
 `restricted`, as the user's mapped UID/GID, with no Kubernetes API access.
 The chart's admission fence holds even against the agent's own token: it
 admits only session-shaped pods, ClusterIP Services and the session
-NetworkPolicy there (ADR-0028 §2), and preflight proves it and Pod Security
+NetworkPolicy there, and preflight proves it and Pod Security
 refuse what they should (`PF-ADMISSION-FENCE`, `PF-POD-SECURITY`). Only the agent can reach them; the hub reaches them
 through the agent's outbound tunnel, so your site needs no inbound access.
 
@@ -206,7 +231,6 @@ through the agent's outbound tunnel, so your site needs no inbound access.
 | Stuck `Pending` | The operator hasn't approved yet. Your site shows under My sites. |
 | `/join` says no cluster is waiting with that code | The code expired (10 minutes) or was already used. Enter the newest code from the agent log. |
 | No invitation to pick on `/join` | Your invitation expired, was revoked, or was issued to a different account. Check My sites, or ask the operator. |
-| Dataset not advertised | **(design)** Datasets aren't built yet |
-| Files owned by `nobody` | [identity-mapping.md](identity-mapping.md) F2 |
+| Files owned by `nobody` | [identity-mapping.md](identity-mapping.md) §8 |
 | Users rejected `unmapped` | They aren't in your identity map |
 | Site `Degraded` or `NotReady`; launches fail with `SiteNotReady` | A preflight check is failing, and **no session launches until every blocking and gating check passes** ([preflight](preflight.md)). The agent's log names each failing check and why (`kubectl logs` on the agent); your site's page in the hub console lists them. Usually `PF-NETPOL-ENFORCED` (your CNI doesn't enforce NetworkPolicy) or `PF-SESSION-EGRESS` (a cluster address isn't denied to sessions, or `platform.networkPolicy.enabled` is false). Preflight runs again every 2 minutes until the site is `Ready`. |

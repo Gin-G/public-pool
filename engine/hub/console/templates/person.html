@@ -1,0 +1,77 @@
+{{define "content"}}
+{{$csrf := .Session.CSRF}}
+{{with .Data}}
+{{$sub := .Person.Sub}}{{$ret := printf "/people/access?sub=%s" (urlquery .Person.Sub)}}
+<p class="back"><a href="/?tab=people">← People</a></p>
+<h1>{{.Person.Display}} {{if .Person.Suspended}}<span class="state suspended">suspended</span>{{end}}</h1>
+<p class="hint">{{if and .Person.Name .Person.Email}}{{.Person.Name}} · {{end}}<code class="fp">{{.Person.Sub}}</code> · last seen <span title="{{ts .Person.LastSeen}}">{{ago .Person.LastSeen}}</span></p>
+{{if not $.Fresh}}<p class="notice">Changing access needs a sign-in from the last {{freshWindow}}, so you'll be signed in again first (usually without a prompt).</p>{{end}}
+
+<section>
+  <h2>Access at each site</h2>
+  <p class="hint"><strong>Site user</strong>: may launch the apps there, at the sizes, that the site's admins approve. <strong>Site admin</strong>: may launch anything there, approve others, and set the site's limits, sizes and templates. A site can have any number of admins.{{if .Person.Operator}} As a hub operator they may launch at every site anyway, unless a site's admin removed them.{{end}}</p>
+  {{with .Sites}}
+  <table>
+    <tr><th>Site</th><th>Now</th><th>Change to</th></tr>
+    {{range .}}
+    <tr>
+      <td><a href="/sites/{{.Site.Name}}"><strong>{{.Site.Name}}</strong></a>{{if ne .Site.State "active"}} <span class="state {{.Site.State}}">{{.Site.State}}</span>{{end}}</td>
+      <td>{{if eq .Role "admin"}}<span class="kind request">site admin</span>{{else if eq .Role "user"}}<span class="kind local">site user</span>{{else if .Denied}}<span class="state suspended">removed by a site admin</span>{{else}}<span class="hint">no access</span>{{end}}</td>
+      <td>
+        {{if ne .Site.State "active"}}<span class="hint">not active</span>
+        {{else if and .Denied (not .Role)}}<span class="hint">Only a site admin of {{.Site.Name}} can add them back.</span>
+        {{else}}
+        <form method="post" action="/people/site-role" class="inline">
+          <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="sub" value="{{$sub}}"><input type="hidden" name="site" value="{{.Site.Name}}">
+          <select name="role" aria-label="Access at {{.Site.Name}}">
+            <option value=""{{if not .Role}} selected{{end}}>No access</option>
+            <option value="user"{{if eq .Role "user"}} selected{{end}}>Site user (launches what's approved)</option>
+            <option value="admin"{{if eq .Role "admin"}} selected{{end}}>Site admin</option>
+          </select>
+          <button type="submit" class="secondary">Save</button>
+        </form>
+        {{end}}
+      </td>
+    </tr>
+    {{end}}
+  </table>
+  {{else}}<p class="empty">The pool has no sites yet.</p>{{end}}
+  <p class="hint">Removing someone from a site stops any sessions they have there.</p>
+</section>
+
+<section>
+  <h2>Hub role</h2>
+  {{if .Self}}<p class="hint">This is you: another operator changes your hub role.</p>
+  {{else}}
+  <dl class="fields">
+    <dt>Hub operator</dt>
+    <dd>{{if .Person.Operator}}Yes. <form method="post" action="/people/operator" class="inline-form"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}"><input type="hidden" name="sub" value="{{$sub}}"><input type="hidden" name="on" value="0"><button type="submit" class="secondary">Remove operator</button></form>
+      {{else}}No. <form method="post" action="/people/operator" class="inline-form"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}"><input type="hidden" name="sub" value="{{$sub}}"><input type="hidden" name="on" value="1"><button type="submit" class="secondary">Make hub operator</button></form>{{end}}
+      <br><span class="hint">Operators run the whole pool: sites, people, templates and limits. There can be any number of them.</span></dd>
+    {{if not .Person.HasAccess}}
+    <dt>Member</dt>
+    <dd>No. <form method="post" action="/people" class="inline-form"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}"><input type="hidden" name="who" value="{{$sub}}"><button type="submit" class="secondary">Make member</button></form>
+      <br><span class="hint">A member may sign in and ask sites for access. Giving them access at a site (above) also lets them sign in.</span></dd>
+    {{end}}
+  </dl>
+  {{end}}
+</section>
+
+{{if not .Self}}
+<section>
+  <h2>Remove or suspend</h2>
+  {{if .Person.Suspended}}
+  <form method="post" action="/people/restore"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}"><input type="hidden" name="sub" value="{{$sub}}"><button type="submit" class="secondary">Restore</button> <span class="hint">They get back the roles they had.</span></form>
+  {{else if .Person.Operator}}
+  <p class="hint">Remove their operator role first.</p>
+  {{else}}
+  <div class="actions-row">
+    {{if .Person.HasAccess}}<form method="post" action="/people/remove"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}"><input type="hidden" name="sub" value="{{$sub}}"><button type="submit" class="secondary">Remove all access</button></form>{{end}}
+    <form method="post" action="/people/suspend"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="return" value="{{$ret}}"><input type="hidden" name="sub" value="{{$sub}}"><button type="submit" class="danger">Suspend</button></form>
+  </div>
+  <p class="hint"><strong>Remove all access</strong> takes away their membership and site roles and stops their sessions; under invited sign-in they can't sign in again until someone adds them. <strong>Suspend</strong> also keeps them out under open sign-in, and can be undone with their roles intact.</p>
+  {{end}}
+</section>
+{{end}}
+{{end}}
+{{end}}

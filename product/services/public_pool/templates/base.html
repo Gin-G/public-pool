@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{% if refresh %}<meta http-equiv="refresh" content="4">{% endif %}
+{% if go_to %}<meta http-equiv="refresh" content="0; url={{ go_to }}">{% endif %}
+<title>{{ title or "Launch" }} · {{ hub_name }}</title>
+<link rel="stylesheet" href="{{ user.style_url if user else '/static/style.css' }}">
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap">
+    <a class="brand" href="/">{{ hub_name }}<span>Hub console</span></a>
+    {% if user %}
+    <form method="post" action="/auth/logout" class="who">
+      <span>{{ user.display }}</span>
+      <input type="hidden" name="csrf" value="{{ user.csrf }}">
+      <button type="submit" class="link">Sign out</button>
+    </form>
+    {% endif %}
+  </div>
+</header>
+{% if user %}
+<nav class="mainnav" aria-label="Main">
+  <div class="wrap">
+    {% if user.operator %}<a href="/">Operator console</a>{% endif %}
+    <a href="/app/" aria-current="page">Launch</a>
+    <a href="/settings">Settings</a>
+    {% if user.operator or user.admin_sites %}<a href="/my">My sites</a>
+    <a href="/join">Enter a code</a>{% endif %}
+  </div>
+</nav>
+{% endif %}
+<main class="wrap">
+  {# Maintenance windows (ADR-0024); same markup as the console's "maintenance-notices". #}
+  {% for n in (user.notices if user else []) %}
+  <p class="notice maintenance" role="status"><strong>{% if n.site %}Maintenance at {{ n.site }}{% else %}{{ hub_name }} maintenance{% endif %}</strong>
+    <span class="hint">{% if n.inForce %}now{% if n.endsAt %}, until {{ n.endsAt | utc }}{% endif %}{% else %}from {{ n.startsAt | utc }}{% if n.endsAt %} to {{ n.endsAt | utc }}{% endif %}{% endif %}{% if n.action == "drain" %} · running sessions there {% if n.inForce %}are being stopped{% else %}stop at the start{% endif %}, and no new ones start{% elif n.action == "cordon" %} · no new sessions there{% if not n.inForce %} from the start{% endif %}; running ones keep going{% endif %}</span><br>{{ n.message }}</p>
+  {% endfor %}
+  {% if flash %}<p class="flash" role="status">{{ flash }}</p>{% endif %}
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% block content %}{% endblock %}
+</main>
+<footer class="sitefoot">
+  <div class="wrap">
+    <div>
+      <p class="foot-name">{{ hub_name }}</p>
+      <p>A Public Pool hub: people sign in once and run sessions on the clusters its sites share.</p>
+    </div>
+    {% if user %}
+    <ul>
+      {% if user.operator %}<li><a href="/">Operator console</a></li>{% endif %}
+      <li><a href="/app/">Launch</a></li>
+      <li><a href="/settings">Settings</a></li>
+      {% if user.operator or user.admin_sites %}<li><a href="/my">My sites</a></li>
+      <li><a href="/join">Enter a code</a></li>{% endif %}
+    </ul>
+    {% endif %}
+  </div>
+</footer>
+</body>
+</html>

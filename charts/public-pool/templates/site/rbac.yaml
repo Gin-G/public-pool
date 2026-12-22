@@ -1,5 +1,5 @@
 {{- /*
-Site agent RBAC: least privilege (public-pool-src/docs/security/threat-model.md T-12).
+Site agent RBAC: least privilege.
 
 Cluster-wide the agent may only:
   - create/delete namespaces (limited to namespaces.sessionPrefix by the

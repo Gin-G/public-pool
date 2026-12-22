@@ -1,4 +1,4 @@
-# Public Pool — SiteOffer CRD (engine). Phase 0: schema only.
+# Public Pool — SiteOffer CRD (engine). (design) Schema only: nothing writes these objects yet.
 # What this site offers right now. Written by the agent from site values and
 # preflight results; the hub sees a projection (engine API publishOffer).
 # Packaging/upgrade of CRDs: ADR-0010.
