@@ -1,6 +1,7 @@
 # ADR-0035: A GPU desktop for games (spike)
 
-- **Status:** Proposed (2026-12-07; spike notes, nothing built)
+- **Status:** Proposed (2026-12-07; spike notes). Option A was ruled out and
+  machines built instead: [ADR-0041](0041-machines.md)
 - **Date:** 2026-12-07
 - **Deciders:** project lead
 - **Related:** ADR-0034 (sites own templates; the noVNC desktop), ADR-0007,

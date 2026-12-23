@@ -531,6 +531,9 @@ func (a *API) sessionPayload(ctx context.Context, site, name, flavor, owner stri
 			return nil, nil, 0, "", err
 		}
 		var res limits.Resources
+		if t.Size != nil { // a machine: its site fixed what it uses (ADR-0041)
+			sizes, custom = []engineconfig.Flavor{*t.Size}, false
+		}
 		for _, f := range sizes {
 			if f.Name == flavor {
 				if custom {

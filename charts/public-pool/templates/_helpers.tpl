@@ -112,6 +112,11 @@ image runs this release's desktop image (images.desktop).
 {{- toJson $out -}}
 {{- end -}}
 
+{{/* Where the site's machines run (templates/site/machines.yaml, ADR-0041). */}}
+{{- define "public-pool.machinesNamespace" -}}
+{{- printf "%s-machines" (include "public-pool.systemNamespace" . | trunc 54 | trimSuffix "-") -}}
+{{- end -}}
+
 {{- define "public-pool.imagePullSecrets" -}}
 {{- with .Values.global.imagePullSecrets }}
 imagePullSecrets:

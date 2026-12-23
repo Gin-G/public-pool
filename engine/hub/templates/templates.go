@@ -35,6 +35,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	engineconfig "github.com/Gin-G/public-pool/engine/config"
 	"github.com/Gin-G/public-pool/engine/hub/store"
 	"github.com/Gin-G/public-pool/engine/imageref"
 )
@@ -66,6 +67,9 @@ type Template struct {
 	// HTTP on; whether the hub strips /s/<route>/, default true).
 	Port        int32 `json:"port,omitempty"`
 	StripPrefix *bool `json:"stripPrefix,omitempty"`
+	// Size: the one size of a template whose resources its site fixes (kind
+	// "machine", ADR-0041), instead of the site's sizes. Site templates only.
+	Size *engineconfig.Flavor `json:"size,omitempty"`
 	// Icon is the URL of the template's icon on the hub: one its site's
 	// admins uploaded (versioned by its content), else its kind's, else "".
 	Icon   string `json:"icon,omitempty"`
@@ -78,7 +82,12 @@ var KindIcons = map[string]string{
 	"terminal":   "/static/icons/terminal.svg",
 	"jupyterlab": "/static/icons/jupyter.svg",
 	"desktop":    "/static/icons/desktop.svg",
+	KindMachine:  "/static/icons/machine.svg",
 }
+
+// KindMachine is a workload the site's chart defines whole, which its agent
+// only switches on and off (ADR-0041): never a console template.
+const KindMachine = "machine"
 
 // MaxIconBytes caps an uploaded icon.
 const MaxIconBytes = 256 << 10
@@ -270,7 +279,13 @@ func (s *Service) ForSite(ctx context.Context, site string, caps Caps) ([]SiteTe
 		}
 		st.Banned = bans.Reason(site, st)
 		st.Shadowed = console && own[t.Name]
+		if t.Size != nil {
+			st.Sizes, st.Chosen = []string{t.Size.Name}, nil
+		}
 		for _, size := range sizeNames {
+			if t.Size != nil {
+				break
+			}
 			if len(st.Chosen) == 0 || slices.Contains(st.Chosen, size) {
 				st.Sizes = append(st.Sizes, size)
 			}

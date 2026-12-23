@@ -11,6 +11,8 @@ import (
 	"os"
 
 	"sigs.k8s.io/yaml"
+
+	engineconfig "github.com/Gin-G/public-pool/engine/config"
 )
 
 type Values struct {
@@ -20,6 +22,28 @@ type Values struct {
 type PublicPool struct {
 	IdentityMapping IdentityMapping `json:"identityMapping"`
 	Sessions        Sessions        `json:"sessions"`
+	// Machines this site offers (ADR-0041).
+	Machines []Machine `json:"machines"`
+	// MachinesNamespace is where the chart puts them (set by the chart).
+	MachinesNamespace string `json:"machinesNamespace"`
+}
+
+// Machine is a workload the site's chart defines whole, privileges included,
+// and the agent only switches on and off (ADR-0041). The agent reads what it
+// offers to the hub; the rest of the entry is for the chart.
+type Machine struct {
+	Name        string           `json:"name"`
+	Title       string           `json:"title"`
+	Description string           `json:"description"`
+	Image       string           `json:"image"`
+	Resources   MachineResources `json:"resources"`
+	GPU         engineconfig.GPU `json:"gpu"`
+}
+
+// MachineResources: what a machine reserves (requests = limits).
+type MachineResources struct {
+	CPU    string `json:"cpu"`
+	Memory string `json:"memory"`
 }
 
 // Sessions: the kinds of session this site's agent runs (ADR-0016) and
@@ -151,6 +175,7 @@ func Defaults() Values {
 			ImagePins:         []string{},
 			PodSecurityLevel:  "restricted",
 		},
+		Machines: []Machine{},
 	}}
 }
 

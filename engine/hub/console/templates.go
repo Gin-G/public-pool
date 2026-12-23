@@ -207,7 +207,9 @@ func (c *Console) siteTemplate(w http.ResponseWriter, r *http.Request, s *Sessio
 		sizes = nil
 	}
 	enabled := r.FormValue("enabled") == "1"
-	if enabled && len(r.Form["size"]) == 0 && len(caps.Sizes) > 0 {
+	// A machine has its own one size, and no boxes to tick (ADR-0041).
+	fixed := slices.ContainsFunc(caps.Templates, func(t templates.Template) bool { return t.Name == r.PathValue("template") && t.Size != nil })
+	if enabled && !fixed && len(r.Form["size"]) == 0 && len(caps.Sizes) > 0 {
 		http.Redirect(w, r, withError(to, "Pick at least one size, or turn the template off."), http.StatusSeeOther)
 		return
 	}

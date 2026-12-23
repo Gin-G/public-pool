@@ -1,0 +1,20 @@
+# For machines.sh, over examples/existing-generic.yaml: a stand-in for a
+# gaming machine, small and without a GPU. The desktop image's own Xvnc plays
+# the part of the machine's screen.
+images:
+  desktop:
+    digest: sha256:b5252e586d6824fc116b4c2e67f5846e14e6849c3bbd0cac11078de0ec696909
+platform:
+  storage: { classes: { default: test } }
+publicPool:
+  machines:
+    - name: stand-in
+      title: Stand-in
+      image: ghcr.io/gin-g/public-pool-desktop@sha256:b5252e586d6824fc116b4c2e67f5846e14e6849c3bbd0cac11078de0ec696909
+      command: [Xvnc, ":1", -rfbport, "5900", -SecurityTypes, None, -geometry, 800x600]
+      privileged: true
+      vncPort: 5900
+      home: /home/default
+      env: { HOME: /home/default }
+      resources: { cpu: 200m, memory: 256Mi }
+      storage: { path: /mnt/games, size: 1Gi }

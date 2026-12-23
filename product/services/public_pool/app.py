@@ -139,6 +139,8 @@ def create_app(settings: Settings, hub: HubClient | None = None) -> FastAPI:
         sizes = {f.get("name"): f for f in o.get("sizes") or offer.get("flavors") or []}
         approved, askable = [], []
         for t in o.get("templates") or []:
+            # A machine has one size of its own (ADR-0041).
+            own = t.get("size") or {}
             mine = [
                 n
                 for n in t.get("sizes") or []
@@ -146,7 +148,10 @@ def create_app(settings: Settings, hub: HubClient | None = None) -> FastAPI:
             ]
             others = [n for n in t.get("sizes") or [] if n not in mine]
             if mine:
-                info = [sizes.get(n, {"name": n}) for n in mine]
+                info = [
+                    own if own.get("name") == n else sizes.get(n, {"name": n})
+                    for n in mine
+                ]
                 approved.append(
                     {**t, "sizes": mine, "sizeInfo": info, "askable": others}
                 )
@@ -741,6 +746,7 @@ ICONS = {
     "terminal": "term",
     "codeServer": "code",
     "desktop": "desktop",
+    "machine": "machine",
 }
 
 

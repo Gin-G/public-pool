@@ -205,6 +205,9 @@ sizes and upload its icon. Pool operators can't change your templates; they
 can **ban** one from the pool (you see the reason on the Apps tab), and
 your cluster may still run it outside the pool.
 
+Software that needs more than a session may have, such as Steam, can run as a
+[machine](#machines-steam-and-other-software-that-needs-a-whole-computer).
+
 Your values also set:
 
 - `publicPool.sessions.imagePins` and `pinnedOnly`: the versions you run.
@@ -224,6 +227,82 @@ NetworkPolicy there, and preflight proves it and Pod Security
 refuse what they should (`PF-ADMISSION-FENCE`, `PF-POD-SECURITY`). Only the agent can reach them; the hub reaches them
 through the agent's outbound tunnel, so your site needs no inbound access.
 
+## Machines: Steam, and other software that needs a whole computer
+
+> **Experimental.** Tested with a stand-in, not yet with Steam and a GPU. No
+> sound and no game controllers: people get the screen, keyboard and mouse
+> through the browser.
+>
+> **Who to offer one to.** A machine with `privileged: true` can take over the
+> computer it runs on, and so can whoever uses it: your files there, the other
+> pods on that node, and your network. Offer it only to people you'd hand the
+> computer to, and give it a node that runs nothing else you care about.
+
+A machine is a container you define in full. People launch it like any other
+app, once you approve them for it. Your agent can only switch it on and off.
+
+- **One person at a time.** Anyone else who launches it is told it's in use.
+- **It starts clean for each person.** Its home directory is emptied, so
+  nobody finds someone else's Steam sign-in.
+- **`storage` is kept, and shared.** Installed games stay for the next person,
+  and anyone who uses the machine can change them.
+- **It ends** when they stop it, or at your site's idle timeout or longest run.
+  It then gives back its GPU.
+
+For [Steam Headless](https://github.com/Steam-Headless/docker-steam-headless)
+on an NVIDIA node:
+
+```yaml
+publicPool:
+  machines:
+    - name: steam
+      title: Steam
+      description: Steam on the gaming PC. One person at a time.
+      image: docker.io/josh5/steam-headless@sha256:c60f4d7243a4d94515f722441fff90b752413bf6a45bb221c9a4ed55bc4d9108   # latest on 2026-12-23
+      privileged: true
+      runtimeClassName: nvidia          # if your cluster needs one for GPUs
+      nodeSelector: { kubernetes.io/hostname: gaming-pc }
+      gpu: { count: 1, resourceName: nvidia.com/gpu }
+      resources: { cpu: "6", memory: 12Gi }
+      sharedMemory: 2Gi
+      home: /home/default
+      vncPort: 5900
+      env:
+        PORT_VNC: "5900"                # the same as vncPort
+        NVIDIA_DRIVER_CAPABILITIES: all
+        PUID: "1000"
+        PGID: "1000"
+        ENABLE_VNC_AUDIO: "false"
+        ENABLE_SUNSHINE: "false"
+        ENABLE_EVDEV_INPUTS: "false"    # leave the node's own keyboard and mouse alone
+      storage: { path: /mnt/games, size: 200Gi }
+```
+
+Then, on your site's page in the hub console:
+
+1. On **Access**, approve people for **Steam** at the size `machine`.
+2. On **Limits**, let them use 1 GPU. The hub allows none until you raise it, and
+   a launch is refused with "no GPUs". The machine's CPU and memory count
+   against their limits too.
+
+Things to know:
+
+- The GPU must be free: while another workload holds it, a launch fails with
+  `NoCapacity`. To share one NVIDIA GPU, turn on
+  [time-slicing](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/gpu-sharing.html)
+  in the GPU operator or device plugin. Its memory isn't divided: if the
+  workloads together need more than the GPU has, one of them fails.
+- With an NVIDIA GPU, Steam Headless downloads NVIDIA's driver each time it
+  starts, so a launch takes several minutes.
+- It starts an X server on the node's GPU, told not to switch the node's
+  screen. If that GPU also drives a screen someone uses, try it when they
+  aren't.
+- Don't put secrets in `env`: anyone on the machine can read them.
+- Machines run in the namespace `<system namespace>-machines`. Uninstalling the
+  chart, or removing a machine, keeps that namespace and the storage. Delete
+  them yourself.
+- A changed definition applies from the next launch.
+
 ## Troubleshooting
 
 | Symptom | Look at |
@@ -232,5 +311,7 @@ through the agent's outbound tunnel, so your site needs no inbound access.
 | `/join` says no cluster is waiting with that code | The code expired (10 minutes) or was already used. Enter the newest code from the agent log. |
 | No invitation to pick on `/join` | Your invitation expired, was revoked, or was issued to a different account. Check My sites, or ask the operator. |
 | Files owned by `nobody` | [identity-mapping.md](identity-mapping.md) §8 |
+| A machine's launch fails with `MachineBusy` | Someone has it, or it's still shutting down. `kubectl -n <system namespace>-machines get configmap machine-<name> -o yaml` shows since when. |
+| A machine's launch fails with `NoCapacity` | No node has the GPU, CPU or memory it asks for free: `kubectl -n <system namespace>-machines get events`. |
 | Users rejected `unmapped` | They aren't in your identity map |
 | Site `Degraded` or `NotReady`; launches fail with `SiteNotReady` | A preflight check is failing, and **no session launches until every blocking and gating check passes** ([preflight](preflight.md)). The agent's log names each failing check and why (`kubectl logs` on the agent); your site's page in the hub console lists them. Usually `PF-NETPOL-ENFORCED` (your CNI doesn't enforce NetworkPolicy) or `PF-SESSION-EGRESS` (a cluster address isn't denied to sessions, or `platform.networkPolicy.enabled` is false). Preflight runs again every 2 minutes until the site is `Ready`. |

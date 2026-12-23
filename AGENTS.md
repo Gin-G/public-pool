@@ -34,7 +34,7 @@ Start with: [`README.md`](README.md), [`docs/architecture.md`](docs/architecture
 | Path | What |
 |---|---|
 | `engine/` | Generic "pool of Kubernetes clusters" machinery (Go): enrollment, DPoP proofs (`proof`), signing keys in OpenBao (`keys`, `openbao`), signed work orders (`orderjws`, agent-side checks in `agent/orderauth`), session egress rules (`netguard`), work orders, tunnel, hub console, access/roles, limits, maintenance windows and site removal (`hub/maintenance`), people's settings files (`homefiles`, `hub/homestore`), agent runtime, preflight, CRDs, engine OpenAPI |
-| `product/` | Product features: Python/FastAPI services (`services/`), session backend (`sessions/native`, Go; kinds `codeServer`, `terminal`, `desktop`, `jupyterlab`, `web`), the desktop image (`images/desktop`), identity mapping (`identity/`), product CRDs and OpenAPI |
+| `product/` | Product features: Python/FastAPI services (`services/`), session backend (`sessions/native`, Go; kinds `codeServer`, `terminal`, `desktop`, `jupyterlab`, `web`, and `machine` in `machines.go`), the desktop image (`images/desktop`), identity mapping (`identity/`), product CRDs and OpenAPI |
 | `cmd/` | Binaries wiring engine + product: `public-pool-hub`, `public-pool-agent`, `public-pool` CLI |
 | `charts/public-pool/` | The one Helm chart, `role: hub \| site \| hub+site` |
 | `examples/` | An example identity map |
@@ -61,6 +61,12 @@ Start with: [`README.md`](README.md), [`docs/architecture.md`](docs/architecture
   device-code confirmation, and operator approval (ADR-0014).
 - **Session pods stay Pod Security `restricted`** (non-root, mapped UID, all
   capabilities dropped, no SA token, no hostPath).
+- **Only the chart defines a machine** (`publicPool.machines`,
+  ADR-0041): a workload that may be privileged, in its own namespace, never a
+  session pod. The agent may scale it, write its claim and read its pods. Never
+  give the agent a right to create or change one, or let the hub or a console
+  template describe one. One person at a time; the next never gets the last
+  one's pod. `deploy/k3s-local/machines.sh` must pass.
 - **Sites own their templates** (ADR-0034). A site's chart templates run as
   the site wrote them, whatever an order says; console templates only within
   the site's `console`, `allowedRegistries` and `requireDigest`. The hub keeps
@@ -322,9 +328,10 @@ them, and remove an entry here (and fix the doc) when the code lands:
   (cosign keyless), with SBOM and provenance, and everything is pinned
   (ADR-0027 §6). Not yet: reproducible builds checked independently,
   verifying subchart tarballs.
-- **GPU gaming desktop** (ADR-0035): spike notes only. The built-in desktop
-  is noVNC (no GPU encoding, no WebRTC, no game controllers); Steam's
-  sandbox needs user namespaces the fence doesn't allow.
+- **Machines** (ADR-0041): built, tested with a stand-in; never yet run with
+  Steam or a GPU. noVNC only: no sound, controllers or game streaming
+  (ADR-0035). The Launch page doesn't show that one is in use. Their longest
+  run is the agent's to enforce, not Kubernetes'. No settings files.
 - **Desktop clipboard and file transfer** (ADR-0034): not checked or
   configurable.
 - **Rate limits and audit coverage** (authz-matrix rules 4-5): only join-code

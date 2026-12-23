@@ -312,6 +312,29 @@ See [identity-mapping.md](identity-mapping.md).
 | `publicPool.sessions.tokenTTL` | duration | `2m` | **(design: not read yet)** Lifetime of the one-time session token the auth proxy exchanges for a per-session cookie ([sessions.md](sessions.md)). |
 | `publicPool.sessions.podSecurityLevel` | enum `restricted` | `restricted` | Pod Security Standards label on session namespaces. Only `restricted`: the agent's admission fence refuses any other level, and any `enforce-version` but `latest`. |
 
+### `publicPool.machines` (roles with site)
+
+Workloads this site defines whole, which its agent only switches on and off
+([ADR-0041](adr/0041-machines.md)). **Whoever uses a machine with
+`privileged: true` can take over its node.** A Steam example is in the
+[site admin guide](site-admin-guide.md#machines-steam-and-other-software-that-needs-a-whole-computer).
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `publicPool.machines` | list | `[]` | The machines, each with the keys below. Any entry creates the namespace `<system namespace>-machines`. |
+| `[].name`, `title`, `description` | string | name and title required | As for a template. `name` must differ from every template's, 40 characters at most. |
+| `[].image` | image reference | required | Pinned by digest. |
+| `[].command` | list | the image's own | What to run instead. |
+| `[].env` | map | none | Environment variables. Not for secrets. |
+| `[].privileged` | bool | `false` | Full control of the node. |
+| `[].vncPort` | int | required | Where the image's own VNC server listens, with no password (1024-65535, not 6080). Reached only from inside the pod. |
+| `[].home` | path | required | Emptied after each person. |
+| `[].sharedMemory` | quantity | `1Gi` | Size of `/dev/shm`. |
+| `[].resources.cpu`, `memory` | quantity | required | Reserved while someone uses it (requests = limits). |
+| `[].gpu.count`, `resourceName` | int, string | none | GPUs, such as `1` of `nvidia.com/gpu`. |
+| `[].runtimeClassName`, `nodeSelector`, `tolerations` | | none | Where and how it runs. |
+| `[].storage.path`, `size`, `storageClass` | | none | A volume that is kept, and shared by everyone who uses the machine. Empty class: `platform.storage.classes.default`. |
+
 ### `publicPool.pilotMetrics`
 
 | Key | Type | Default | Description |

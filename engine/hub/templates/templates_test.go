@@ -423,3 +423,28 @@ func pngOf(side int) []byte {
 	_ = png.Encode(&buf, image.NewGray(image.Rect(0, 0, side, side)))
 	return buf.Bytes()
 }
+
+// TestMachineTemplate: a machine (ADR-0041) has the one size its site gave
+// it, whatever sizes the site has, and only the site's chart can define one.
+func TestMachineTemplate(t *testing.T) {
+	st := storetest.New(t)
+	ctx := context.Background()
+	svc := &templates.Service{Store: st}
+	joinSite(t, st, "site-a")
+	c := caps(t, `{"kinds":["desktop","machine"],"templates":[{"name":"steam","kind":"machine","image":"docker.io/x/steam`+digest+`","title":"Steam",
+			"size":{"name":"machine","cpu":"6","memory":"12Gi","gpu":{"count":1,"resourceName":"nvidia.com/gpu"}}}],
+		"console":{"enabled":true,"kinds":[]},"allowedRegistries":["*"],"flavors":[{"name":"small"}]}`)
+	s := names(mustForSite(t, svc, "site-a", c))["steam"]
+	if !s.Launchable() || len(s.Sizes) != 1 || s.Sizes[0] != "machine" || s.Size.GPU.Count != 1 || s.Icon != "/static/icons/machine.svg" {
+		t.Fatalf("%+v", s)
+	}
+	var ve templates.ValidationError
+	if err := svc.SaveConsole(ctx, "admin", "site-a", templates.Template{Name: "mine", Kind: "machine", Image: "docker.io/x/y:1", Title: "Mine"}, c, true); !errors.As(err, &ve) {
+		t.Fatalf("a console machine was accepted: %v", err)
+	}
+	// Even if the site's values list the kind for its console.
+	c.Console.Kinds = []string{"machine"}
+	if k := c.ConsoleKinds(); len(k) != 0 {
+		t.Fatalf("console kinds %v", k)
+	}
+}

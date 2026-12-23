@@ -117,6 +117,7 @@ check_chart() {
   render "fresh-bare-metal + values-fresh" -f "${ex}/fresh-bare-metal.yaml" -f "${chart}/values-fresh.yaml" || bad=1
   render "fence.sh's values" -f "${ex}/existing-generic.yaml" -f "${WORK}/src/deploy/k3s-local/fence-values.yaml" || bad=1
   render "two hub replicas" -f "${ex}/hub-own-config.yaml" --set engine.hub.replicas=2 || bad=1
+  render "machines.sh's values" -f "${ex}/existing-generic.yaml" -f "${WORK}/src/deploy/k3s-local/machines-values.yaml" || bad=1
   render "k3s-local" -f "${WORK}/src/deploy/k3s-local/values.yaml" || bad=1
   if helm template pp "${chart}" --kube-version "${kv}" >/dev/null 2>&1; then
     echo "FAILED: the default values alone must not render"; bad=1; fi

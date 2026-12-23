@@ -223,6 +223,9 @@ spec:
     # Its sessions (the tunnel carries browsers' traffic to them).
     - to:
         - namespaceSelector: { matchLabels: { public-pool.io/sessions: "true" } }
+        {{- if .Values.publicPool.machines }}
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ include "public-pool.machinesNamespace" . }} } }
+        {{- end }}
     {{- include "public-pool.np.outside" (dict "ports" $agentOut) | nindent 4 }}
   {{- end }}
 ---

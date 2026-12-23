@@ -9,6 +9,7 @@ admins haven't uploaded an icon of their own (the site's Apps tab).
 | `code.svg` | `codeServer` | Drawn for Public Pool (Apache-2.0). |
 | `terminal.svg` | `terminal` | Drawn for Public Pool (Apache-2.0). |
 | `desktop.svg` | `desktop` | Drawn for Public Pool (Apache-2.0). |
+| `machine.svg` | `machine` | Drawn for Public Pool (Apache-2.0). |
 
 The browser tab icon (`../favicon.svg`) was also drawn for Public Pool (Apache-2.0). The fonts in `../fonts` are
 Caprasimo (the hub's name and page titles) and Rubik (everything else), both

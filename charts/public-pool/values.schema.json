@@ -1766,6 +1766,154 @@
             }
           },
           "additionalProperties": false
+        },
+        "machines": {
+          "type": "array",
+          "description": "Workloads this site defines whole; its agent only switches them on and off (ADR-0041).",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "title",
+              "image",
+              "resources",
+              "home",
+              "vncPort"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([-a-z0-9]{0,38}[a-z0-9])?$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "image": {
+                "type": "string",
+                "pattern": "@sha256:[a-f0-9]{64}$",
+                "description": "Pinned by digest."
+              },
+              "command": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "description": "Not for secrets."
+              },
+              "privileged": {
+                "type": "boolean",
+                "description": "Full control of the node it runs on."
+              },
+              "vncPort": {
+                "type": "integer",
+                "minimum": 1024,
+                "maximum": 65535,
+                "not": {
+                  "const": 6080
+                },
+                "description": "Where the image's own VNC server listens, with no password."
+              },
+              "home": {
+                "type": "string",
+                "pattern": "^/[A-Za-z0-9._/-]+$",
+                "description": "Emptied after each person."
+              },
+              "sharedMemory": {
+                "type": "string",
+                "pattern": "^[0-9]+(\\.[0-9]+)?(m|Ki|Mi|Gi|Ti)?$"
+              },
+              "resources": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "cpu",
+                  "memory"
+                ],
+                "properties": {
+                  "cpu": {
+                    "type": "string",
+                    "pattern": "^[0-9]+(\\.[0-9]+)?(m|Ki|Mi|Gi|Ti)?$"
+                  },
+                  "memory": {
+                    "type": "string",
+                    "pattern": "^[0-9]+(\\.[0-9]+)?(m|Ki|Mi|Gi|Ti)?$"
+                  }
+                }
+              },
+              "gpu": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "resourceName": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "count",
+                  "resourceName"
+                ]
+              },
+              "runtimeClassName": {
+                "type": "string"
+              },
+              "nodeSelector": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "tolerations": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "storage": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "path",
+                  "size"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "pattern": "^/[A-Za-z0-9._/-]+$"
+                  },
+                  "size": {
+                    "type": "string",
+                    "pattern": "^[0-9]+(\\.[0-9]+)?(m|Ki|Mi|Gi|Ti)?$"
+                  },
+                  "storageClass": {
+                    "type": "string"
+                  }
+                },
+                "description": "Kept, and shared by everyone who uses the machine."
+              }
+            }
+          }
         }
       },
       "additionalProperties": false

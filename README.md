@@ -53,7 +53,9 @@ operator.
 - **Any OIDC provider.** Nothing is tied to one
   ([ADR-0036](docs/adr/0036-public-pool-is-its-own-product.md)).
 - **Sessions are locked down.** Unprivileged pods, no Kubernetes access, no
-  route into the cluster's network, and a time limit.
+  route into the cluster's network, and a time limit. (A site can opt in to
+  privileged [machines](docs/site-admin-guide.md#machines-steam-and-other-software-that-needs-a-whole-computer)
+  for people it trusts.)
 - **Safe on a cluster you already run.** One Helm chart, which changes nothing
   outside its own namespaces unless an admin opts in.
 - **Reusable core.** The machinery for a pool of clusters lives in `engine/`
