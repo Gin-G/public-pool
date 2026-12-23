@@ -328,8 +328,8 @@ them, and remove an entry here (and fix the doc) when the code lands:
   (cosign keyless), with SBOM and provenance, and everything is pinned
   (ADR-0027 §6). Not yet: reproducible builds checked independently,
   verifying subchart tarballs.
-- **Machines** (ADR-0041): built, tested with a stand-in; never yet run with
-  Steam or a GPU. noVNC only: no sound, controllers or game streaming
+- **Machines** (ADR-0041): built, tested with a stand-in. Steam Headless
+  starts on a GPU node; no game tried. noVNC only: no sound, controllers or game streaming
   (ADR-0035). The Launch page doesn't show that one is in use. Their longest
   run is the agent's to enforce, not Kubernetes'. No settings files.
 - **Desktop clipboard and file transfer** (ADR-0034): not checked or

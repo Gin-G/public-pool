@@ -100,12 +100,17 @@ machines to people the site's owner doesn't know.
 
 ## Open questions / TODO(verify)
 
-- [ ] Steam Headless itself on a GPU node: does it start, and do games run?
+- [x] Steam Headless on a GPU node: its `debian` image starts (about 50 s with
+      the image present) and renders on an NVIDIA T1000, time-sliced with
+      another workload (2026-12-23, k3s 1.36).
+- [ ] Do games run? None was tried.
+- [ ] Its `latest` image is a rewrite with no VNC server: its own web page
+      streams over WebRTC, with sound. Can a machine use that instead?
 - [ ] How playable noVNC is. Sound, controllers and a proper game stream
       (Sunshine and Moonlight, or WebRTC) need a media path the tunnel doesn't
       carry (ADR-0035 §2).
-- [ ] Its X server uses the node's GPU and a virtual terminal: what that does to
-      a node someone is sitting at.
+- [x] Its X server uses the node's GPU and a virtual terminal. On a laptop whose
+      screen is on another GPU, the person's desktop stayed in front.
 - [ ] Valve's terms for sharing a machine and its installed games.
 - [ ] Show on the Launch page that a machine is in use, before someone tries.
 

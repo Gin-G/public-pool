@@ -229,9 +229,9 @@ through the agent's outbound tunnel, so your site needs no inbound access.
 
 ## Machines: Steam, and other software that needs a whole computer
 
-> **Experimental.** Tested with a stand-in, not yet with Steam and a GPU. No
-> sound and no game controllers: people get the screen, keyboard and mouse
-> through the browser.
+> **Experimental.** Steam Headless starts and renders on an NVIDIA GPU, but
+> no game has been tried. No sound and no game controllers: people get the
+> screen, keyboard and mouse through the browser.
 >
 > **Who to offer one to.** A machine with `privileged: true` can take over the
 > computer it runs on, and so can whoever uses it: your files there, the other
@@ -258,7 +258,10 @@ publicPool:
     - name: steam
       title: Steam
       description: Steam on the gaming PC. One person at a time.
-      image: docker.io/josh5/steam-headless@sha256:c60f4d7243a4d94515f722441fff90b752413bf6a45bb221c9a4ed55bc4d9108   # latest on 2026-12-23
+      # The `debian` tag on 2026-12-23. `latest` has no VNC server, so it can't be used.
+      image: docker.io/josh5/steam-headless@sha256:edb10f64058556ea80a651780c6bcc2f2791f7cebd2ee1b2d0049c728c0d2098
+      # Skips installing Firefox and ProtonUp (4 GB) at every start.
+      command: [bash, -c, "touch /tmp/.desktop-apps-updated; exec /entrypoint.sh"]
       privileged: true
       runtimeClassName: nvidia          # if your cluster needs one for GPUs
       nodeSelector: { kubernetes.io/hostname: gaming-pc }
@@ -293,7 +296,9 @@ Things to know:
   in the GPU operator or device plugin. Its memory isn't divided: if the
   workloads together need more than the GPU has, one of them fails.
 - With an NVIDIA GPU, Steam Headless downloads NVIDIA's driver each time it
-  starts, so a launch takes several minutes.
+  starts: allow a minute or two, and more the first time, for the image.
+- Each person clicks **Install** in the Steam installer when they start, since
+  Steam lives in the home directory that is emptied.
 - It starts an X server on the node's GPU, told not to switch the node's
   screen. If that GPU also drives a screen someone uses, try it when they
   aren't.
