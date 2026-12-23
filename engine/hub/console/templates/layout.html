@@ -5,11 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · {{hubName}}</title>
 <link rel="stylesheet" href="{{styleURL}}">
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
 </head>
 <body>
 <header class="topbar">
   <div class="wrap">
-    <a class="brand" href="/">{{hubName}}<span>Hub console</span></a>
+    <a class="brand" href="/">{{range words hubName}}<span>{{.}}</span> {{end}}</a>
     {{with .Session}}
     <form method="post" action="/auth/logout" class="who">
       <span>{{.Display}}</span>
@@ -57,10 +58,10 @@
 </footer>
 </body>
 </html>
-{{/* gauge: one ring of a site tile or site page (gauges.go). The product's
+{{/* gauge: one water level of a site tile or site page (gauges.go). The product's
      launch pages draw the same markup (public_pool/templates/gauges.html). */}}
 {{define "gauge"}}<div class="gauge gauge-{{.Level}}" role="img" aria-label="{{.Label}}: {{.Used}}{{if .Max}} of {{.Max}} ({{.Pct}}%){{else}}, nothing to measure against{{end}}"{{if eq .Of "nodes"}} title="Of what the site's Ready nodes hold"{{else if eq .Of "limit"}} title="Of the site's limit for everyone together"{{end}}>
-  <svg viewBox="0 0 36 36" aria-hidden="true"><circle class="track" cx="18" cy="18" r="15.9155" pathLength="100"/><circle class="fill" cx="18" cy="18" r="15.9155" pathLength="100" stroke-dasharray="{{.Pct}} 100" transform="rotate(-90 18 18)"/></svg>
+  <svg viewBox="0 0 100 100" aria-hidden="true"><path class="fill" d="M0 100q12.5-7 25 0t25 0 25 0 25 0V210H0z" transform="translate(0 -{{.Pct}})"/></svg>
   <span class="pct" aria-hidden="true">{{if .Max}}{{.Pct}}%{{else}}—{{end}}</span>
   <span class="label">{{.Label}}</span>
   <span class="value">{{.Used}}<br><span class="hint">{{if .Max}}of {{.Max}}{{else}}no cap{{end}}</span></span>

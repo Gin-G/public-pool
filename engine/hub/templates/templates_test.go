@@ -96,7 +96,7 @@ func TestSiteTemplates(t *testing.T) {
 	}
 	got := names(all)
 	if len(all) != 3 || !got["code-server"].Launchable() || !got["arcade"].Launchable() || got["arcade"].Port != 8000 ||
-		got["arcade"].Source != templates.SourceSite || got["code-server"].Icon != "/static/icons/vscode.png" {
+		got["arcade"].Source != templates.SourceSite || got["code-server"].Icon != "/static/icons/code.svg" {
 		t.Fatalf("chart templates (any registry, tag or digest): %+v", all)
 	}
 	if got["rstudio"].Blocked == "" || got["rstudio"].Launchable() {

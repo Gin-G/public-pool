@@ -74,8 +74,8 @@ type Template struct {
 
 // KindIcons are the built-in icons by kind (engine/hub/console/static/icons).
 var KindIcons = map[string]string{
-	"codeServer": "/static/icons/vscode.png",
-	"terminal":   "/static/icons/terminal.png",
+	"codeServer": "/static/icons/code.svg",
+	"terminal":   "/static/icons/terminal.svg",
 	"jupyterlab": "/static/icons/jupyter.svg",
 	"desktop":    "/static/icons/desktop.svg",
 }

@@ -164,7 +164,7 @@ func New(cfg Config, svc *enrollment.Service, st *store.Store, log *slog.Logger)
 	sum := sha256.Sum256(css)
 	styleURL := "/static/style.css?v=" + hex.EncodeToString(sum[:])[:12]
 	c.styleURL = styleURL
-	funcs := template.FuncMap{"ago": ago, "until": until, "ts": ts, "join": strings.Join,
+	funcs := template.FuncMap{"ago": ago, "until": until, "ts": ts, "join": strings.Join, "words": strings.Fields,
 		"styleURL":  func() string { return styleURL },
 		"hubName":   func() string { return c.cfg.DisplayName },
 		"has":       func(list []string, s string) bool { return slices.Contains(list, s) },

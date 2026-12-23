@@ -9,7 +9,7 @@ engine's internal API, so there is one login.
 
 import logging
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
@@ -78,7 +78,7 @@ def create_app(settings: Settings, hub: HubClient | None = None) -> FastAPI:
         resp = await call_next(request)
         resp.headers["Strict-Transport-Security"] = "max-age=63072000"
         resp.headers["Content-Security-Policy"] = (
-            "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+            "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
         )
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["Referrer-Policy"] = "same-origin"
@@ -274,6 +274,15 @@ def create_app(settings: Settings, hub: HubClient | None = None) -> FastAPI:
         s["message"] = status.get("message", "")
         return s
 
+    def just_failed(sessions: list[dict]) -> dict | None:
+        # The newest launch, if it failed in the last hour: the Launch tab
+        # says why, since failed sessions are otherwise only in the history.
+        s = max(sessions, key=lambda s: s["createdAt"], default=None)
+        if s is None or s["state"] != "failed":
+            return None
+        age = datetime.now(UTC) - datetime.fromisoformat(s["createdAt"])
+        return s if age < timedelta(hours=1) else None
+
     # --- pages ------------------------------------------------------------
 
     def my_usage(user: User) -> dict:
@@ -303,6 +312,8 @@ def create_app(settings: Settings, hub: HubClient | None = None) -> FastAPI:
             apps=apps,
             favorites=favorites_of(user, apps),
             sessions=sessions,
+            failed=just_failed(sessions),
+            tab=request.query_params.get("tab", ""),
             pool_usage=usage.get("pool"),
             refresh=refresh,
             flash=request.query_params.get("flash", ""),

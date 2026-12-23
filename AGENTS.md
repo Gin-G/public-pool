@@ -128,6 +128,20 @@ Start with: [`README.md`](README.md), [`docs/architecture.md`](docs/architecture
   always denied (`engine/netguard`); only site admins open ranges, never
   users, and never one containing a cluster address.
 
+## The look
+
+A public swimming pool: the hub's name as a yellow and blue pool sign on
+water, gauges that fill with water. Backgrounds are a single colour or
+gradient, never a pattern: clear and bright by day, lit from below in dark
+mode, which follows the reader's system. One stylesheet,
+`engine/hub/console/static/style.css`, serves the console and the launch
+pages; use its variables, and check light, dark and phone widths. The header,
+navigation, footer and gauges are written twice (`engine/hub/console/templates/layout.html`
+and `product/services/public_pool/templates/`): change both. The CSP blocks
+scripts, inline styles and anything from another host, so fonts and art live
+in `static/`, with their sources in `static/icons/SOURCES.md`. The sign is
+live text, since `engine.hub.displayName` can be anything.
+
 ## Build, test, lint (mirrors CI)
 
 `.claude/skills/check/check.sh` runs all of this in containers, in parallel, on

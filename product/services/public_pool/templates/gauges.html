@@ -2,7 +2,7 @@
    (engine/hub/console/templates/layout.html), styled by its stylesheet. #}
 {% macro gauge(g) -%}
 <div class="gauge gauge-{{ g.level }}" role="img" aria-label="{{ g.label }}: {{ g.used }}{% if g.max %} of {{ g.max }} ({{ g.pct }}%){% else %}, nothing to measure against{% endif %}"{% if g.of == "nodes" %} title="Of what the site's Ready nodes hold"{% elif g.of == "limit" %} title="Of the site's limit for everyone together"{% endif %}>
-  <svg viewBox="0 0 36 36" aria-hidden="true"><circle class="track" cx="18" cy="18" r="15.9155" pathLength="100"/><circle class="fill" cx="18" cy="18" r="15.9155" pathLength="100" stroke-dasharray="{{ g.pct }} 100" transform="rotate(-90 18 18)"/></svg>
+  <svg viewBox="0 0 100 100" aria-hidden="true"><path class="fill" d="M0 100q12.5-7 25 0t25 0 25 0 25 0V210H0z" transform="translate(0 -{{ g.pct }})"/></svg>
   <span class="pct" aria-hidden="true">{% if g.max %}{{ g.pct }}%{% else %}—{% endif %}</span>
   <span class="label">{{ g.label }}</span>
   <span class="value">{{ g.used }}<br><span class="hint">{% if g.max %}of {{ g.max }}{% else %}no cap{% endif %}</span></span>

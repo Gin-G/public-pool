@@ -489,9 +489,10 @@ func (h *SessionHandler) page(w http.ResponseWriter, status int, title, text str
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
 	w.WriteHeader(status)
-	fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><title>%s</title>
-<body style="font:15px/1.5 system-ui,sans-serif;max-width:40em;margin:4em auto;padding:0 1em">
-<h1 style="font-size:1.3rem">%s</h1><p>%s</p></body>`, html.EscapeString(title), html.EscapeString(title), html.EscapeString(text))
+	fmt.Fprintf(w, `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>%s</title>
+<body style="font:16px/1.6 'Trebuchet MS',sans-serif;margin:0;background:#eefbff;color:#17404f">
+<div style="height:72px;background:#22b8dc;border-bottom:8px solid #ffd12e"></div>
+<div style="max-width:40em;margin:3em auto;padding:0 1em"><h1 style="font-size:1.6rem;line-height:1.2;color:#0b3b4e">%s</h1><p>%s</p></div></body></html>`, html.EscapeString(title), html.EscapeString(title), html.EscapeString(text))
 }
 
 // prefixLocation puts a stripped session's prefix (base, "/s/<route>/") on a
