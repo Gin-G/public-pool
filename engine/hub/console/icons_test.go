@@ -73,7 +73,7 @@ func TestSiteTemplatesAndBans(t *testing.T) {
 	e.siteOffer("site-a", nil)
 
 	page := jane.get("/sites/site-a?tab=apps").Body.String()
-	for _, want := range []string{"What site-a hosts", "Arcade", "in the site's chart", `src="/static/icons/vscode.png"`, "Add a template", "any registry"} {
+	for _, want := range []string{"What site-a hosts", "Arcade", "in the site's chart", `src="/static/icons/code.svg"`, "Add a template", "any registry"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("site's Apps tab lacks %q", want)
 		}

@@ -7,11 +7,12 @@
 {% if go_to %}<meta http-equiv="refresh" content="0; url={{ go_to }}">{% endif %}
 <title>{{ title or "Launch" }} · {{ hub_name }}</title>
 <link rel="stylesheet" href="{{ user.style_url if user else '/static/style.css' }}">
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
 </head>
 <body>
 <header class="topbar">
   <div class="wrap">
-    <a class="brand" href="/">{{ hub_name }}<span>Hub console</span></a>
+    <a class="brand" href="/">{% for w in hub_name.split() %}<span>{{ w }}</span> {% endfor %}</a>
     {% if user %}
     <form method="post" action="/auth/logout" class="who">
       <span>{{ user.display }}</span>

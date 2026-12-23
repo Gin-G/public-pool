@@ -19,14 +19,14 @@ import (
 	"github.com/Gin-G/public-pool/engine/hub/workorders"
 )
 
-// gauge is one ring on a site tile or site page: what pool sessions use at a
+// gauge is one water level on a site tile or site page: what pool sessions use at a
 // site against what it can hold. Max is empty when nothing caps it.
 type gauge struct {
 	Label string // "CPU", "Memory", "GPUs", "Sessions"
 	Used  string // for people: "12", "48 GiB"
 	Max   string // "" when there is no cap to measure against
 	Of    string // what Max is: "nodes" (what the nodes hold) or "limit" (the site's total limit)
-	Pct   int    // 0..100, how full the ring is
+	Pct   int    // 0..100, how full it is
 	Level string // "ok", "warn", "bad", or "none" (no Max)
 }
 

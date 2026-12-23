@@ -28,14 +28,16 @@ existing account by hand.
 
 ## Launch a session
 
-The Launch page shows, from the top:
+The Launch page shows, on the left:
 
 - sessions that are starting or running, with **Open** and **Stop**;
 - **Quick launch**: the setups you starred, one click each (hidden until you
   star one);
-- **Apps** approved for you, as tiles;
-- **Sites** you may use, with gauges for how busy each one is;
-- your session history.
+- **Apps** approved for you, as tiles.
+
+On the right (below, on a phone) are the **sites** you may use, with gauges for
+how busy each one is. The **Session history** tab lists every session you've
+started; a launch that just failed is also explained at the top of the page.
 
 Then:
 

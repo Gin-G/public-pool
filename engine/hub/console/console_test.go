@@ -517,7 +517,7 @@ func TestInvitationEmail(t *testing.T) {
 		}
 	}
 	page := op.get(strings.SplitN(loc, "?", 2)[0]).Body.String()
-	if !strings.Contains(page, "This hub emails invitations") || !strings.Contains(page, `class="brand" href="/">Example Public Pool<span>`) {
+	if !strings.Contains(page, "This hub emails invitations") || !strings.Contains(page, `class="brand" href="/"><span>Example</span> <span>Public</span> <span>Pool</span> </a>`) {
 		t.Fatal("invitation page should offer to send again and show the pool's name")
 	}
 	id := strings.TrimPrefix(strings.SplitN(loc, "?", 2)[0], "/invitations/")
@@ -599,7 +599,7 @@ func TestStaticCaching(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Header().Get("Cache-Control"), "immutable") || !strings.Contains(w.Body.String(), "@font-face") {
 		t.Fatalf("versioned stylesheet: %d %q", w.Code, w.Header().Get("Cache-Control"))
 	}
-	w = e.do(nil, "GET", "/static/fonts/poppins-400.woff2", nil, "")
+	w = e.do(nil, "GET", "/static/fonts/rubik.woff2", nil, "")
 	if w.Code != 200 || w.Header().Get("Cache-Control") != "public, max-age=86400, no-transform" || w.Header().Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatalf("font: %d %q", w.Code, w.Header().Get("Cache-Control"))
 	}

@@ -3,6 +3,7 @@
 """public-pool-services against a fake engine internal API."""
 
 import json
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -441,6 +442,8 @@ def test_security_headers(env):
     r = as_user(c, "jane-cookie").get("/app/")
     assert (
         "default-src 'none'" in r.headers["content-security-policy"]
+        # The console's stylesheet brings its fonts along.
+        and "font-src 'self'" in r.headers["content-security-policy"]
         and r.headers["cache-control"] == "no-store"
     )
 
@@ -573,15 +576,24 @@ def test_app_page_and_quick_launch(env):
     assert (
         page.index("Running sessions")
         < page.index("Quick launch")
-        < page.index("Sites")
-        < page.index("Session history")
+        < page.index("<h2>Sites</h2>")
     )
-    # The starting session is up top, and in the history; once it's stopped,
-    # only the history shows it.
-    assert page.count("/app/sessions/00000000-0000-4000-8000-000000000001/stop") == 2
+    # The starting session is up top, and on the history tab; once it's
+    # stopped, only the history shows it.
+    stop = "/app/sessions/00000000-0000-4000-8000-000000000001/stop"
+    history = c.get("/app/?tab=history").text
+    assert page.count(stop) == 1 and history.count(stop) == 1
+    assert "<h2>Session history</h2>" in history and "Quick launch" not in history
     order["state"] = "stopped"
     page = c.get("/app/").text
-    assert "Running sessions" not in page and "Session history" in page
+    assert "Running sessions" not in page and ">stopped<" not in page
+    assert ">stopped<" in c.get("/app/?tab=history").text
+    # A launch that just failed says why on the first tab; an old one doesn't.
+    order.update(state="failed", status={"message": "no account here"})
+    assert "no account here" not in c.get("/app/").text
+    order["createdAt"] = datetime.now(UTC).isoformat()
+    assert "no account here" in c.get("/app/").text
+    order.update(state="stopped", status={})
     assert "/app/sessions/00000000-0000-4000-8000-000000000001/stop" not in page
     # Star from the site's page (its first size), and unstar.
     r = c.post(
@@ -652,7 +664,7 @@ def test_icon_urls_stay_on_the_hub():
         icon_url("/template-icons/site-a/steam?v=ab12")
         == "/template-icons/site-a/steam?v=ab12"
     )
-    assert icon_url("/static/icons/vscode.png") == "/static/icons/vscode.png"
+    assert icon_url("/static/icons/code.svg") == "/static/icons/code.svg"
     for bad in (
         "https://evil.example/x.png",
         "//evil.example/x.png",

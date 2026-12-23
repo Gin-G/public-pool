@@ -1,6 +1,17 @@
 {% extends "base.html" %}
 {% from "gauges.html" import gauges %}
 {% from "icons.html" import app_icon %}
+{% macro session_buttons(s) %}
+        {% if s.state == "running" %}
+        <a class="button" href="/app/sessions/{{ s.id }}/open" target="_blank" rel="noopener">Open</a>
+        {% endif %}
+        {% if s.state in ("queued", "delivered", "running") %}
+        <form method="post" action="/app/sessions/{{ s.id }}/stop">
+          <input type="hidden" name="csrf" value="{{ user.csrf }}">
+          <button type="submit" class="secondary">Stop</button>
+        </form>
+        {% endif %}
+{% endmacro %}
 {% macro session_table(list) %}
   <table>
     <tr><th>App</th><th>Site</th><th>State</th><th>Started</th><th></th></tr>
@@ -12,17 +23,7 @@
         {% if s.state in ("queued", "delivered") %}<span class="hint"> starting…</span>{% endif %}
         {% if s.state == "failed" %}<br><span class="hint">{{ s.message or s.reason }}</span>{% endif %}</td>
       <td class="hint">{{ s.createdAt[:16].replace("T", " ") }} UTC</td>
-      <td>
-        {% if s.state == "running" %}
-        <a class="button" href="/app/sessions/{{ s.id }}/open" target="_blank" rel="noopener">Open</a>
-        {% endif %}
-        {% if s.state in ("queued", "delivered", "running") %}
-        <form method="post" action="/app/sessions/{{ s.id }}/stop">
-          <input type="hidden" name="csrf" value="{{ user.csrf }}">
-          <button type="submit" class="secondary">Stop</button>
-        </form>
-        {% endif %}
-      </td>
+      <td>{{ session_buttons(s) }}</td>
     </tr>
     {% endfor %}
   </table>
@@ -30,15 +31,43 @@
 {% block content %}
 <h1>Launch</h1>
 
+<nav class="tabs" aria-label="Launch">
+  <a href="/app/"{% if tab != "history" %} aria-current="page"{% endif %}>Apps &amp; sites</a>
+  <a href="/app/?tab=history"{% if tab == "history" %} aria-current="page"{% endif %}>Session history{% if sessions %} <span class="count">{{ sessions | length }}</span>{% endif %}</a>
+</nav>
+
+{% if tab == "history" %}
+<section>
+  <h2>Session history</h2>
+  {% if sessions %}
+  {{ session_table(sessions) }}
+  {% else %}
+  <p class="empty">No sessions yet. <a href="/app/">Pick an app</a> to launch one.</p>
+  {% endif %}
+</section>
+{% else %}
+<div class="launch-cols">
+<div>
+{% if failed %}
+<p class="error" role="alert"><strong>{{ failed.interface }} at {{ failed.site }} failed.</strong> {{ failed.message or failed.reason }} <a href="/app/?tab=history">Session history</a></p>
+{% endif %}
 {% set active = sessions | selectattr("state", "in", ["queued", "delivered", "running"]) | list %}
 {% if active %}
 <section class="running">
   <h2>Running sessions</h2>
-  {{ session_table(active) }}
+  <ul class="session-rows">
+    {% for s in active %}
+    <li>
+      <div class="what"><strong>{{ s.interface }}</strong> <span class="hint">{% if s.flavor %}{{ s.flavor }} {% endif %}at {{ s.site }}</span><br>
+        <span class="hint">Started {{ s.createdAt[:16].replace("T", " ") }} UTC</span></div>
+      <span class="state {{ s.state }}">{% if s.state == "running" %}running{% else %}starting…{% endif %}</span>
+      <div class="acts">{{ session_buttons(s) }}</div>
+    </li>
+    {% endfor %}
+  </ul>
 </section>
 {% endif %}
 
-{% if favorites or apps %}
 <section class="launch-box">
   {% if favorites %}
   <h2>Quick launch</h2>
@@ -69,8 +98,8 @@
   </ul>
   {% endif %}
 
-  {% if apps %}
   <h2>Apps</h2>
+  {% if apps %}
   <p class="hint">Pick what to run; you choose the site and size next.</p>
   <ul class="apps">
     {% for a in apps %}
@@ -82,17 +111,23 @@
     {% if a.launchable %}</a>{% else %}</div>{% endif %}</li>
     {% endfor %}
   </ul>
+  {% elif sites %}
+  <p class="empty">There's nothing you can launch yet. <a href="/my?tab=sites#ask">Ask for an app</a>; the site's admins decide.</p>
+  {% else %}
+  <p class="empty">You don't have access to any site yet. <a href="/my?tab=sites#ask">Ask for an app</a>; the site's admins decide.</p>
   {% endif %}
 </section>
-{% endif %}
 
-<section>
+<p class="hint">You run as your own account at each site (its identity map decides). Sessions keep running until you stop them. Need another app, size or site? <a href="/my?tab=sites#ask">Ask for it</a>.</p>
+</div>
+
+<section class="sites-bar">
   <h2>Sites</h2>
   {% if pool_usage and pool_usage.limits %}{% set l = pool_usage.limits %}
   <p class="hint">Across the pool you're using {{ pool_usage.sessions }}{% if l.maxSessions is not none %} of {{ l.maxSessions }}{% endif %} sessions{% if l.maxCPU %}, {{ pool_usage.cpu }} of {{ l.maxCPU }} CPU{% endif %}{% if l.maxMemory %}, {{ pool_usage.memory }} of {{ l.maxMemory }} memory{% endif %}{% if l.maxGPUs is not none %}, {{ pool_usage.gpus }} of {{ l.maxGPUs }} GPUs{% endif %}.</p>
   {% endif %}
   {% if sites %}
-  <p class="hint">How busy each site is: what everyone's sessions use there, against what its nodes hold. Open a site for its details and apps.</p>
+  <p class="hint">What everyone's sessions use, against what each site's nodes hold.</p>
   <ul class="tiles compact">
     {% for o in sites %}
     <li><a class="tile{% if not o.launchable %} off{% endif %}" href="/app/sites/{{ o.site }}">
@@ -103,17 +138,9 @@
     {% endfor %}
   </ul>
   {% else %}
-  <p class="empty">You don't have access to any site yet. <a href="/my?tab=sites#ask">Ask for an app</a>; the site's admins decide.</p>
+  <p class="empty">No sites to show yet.</p>
   {% endif %}
 </section>
-
-<section>
-  <h2>Session history</h2>
-  {% if sessions %}
-  {{ session_table(sessions) }}
-  {% else %}
-  <p class="empty">No sessions yet. Pick an app above to launch one.</p>
-  {% endif %}
-</section>
-<p class="hint">You run as your own account at each site (its identity map decides). Sessions keep running until you stop them. Need another app, size or site? <a href="/my?tab=sites#ask">Ask for it</a>.</p>
+</div>
+{% endif %}
 {% endblock %}

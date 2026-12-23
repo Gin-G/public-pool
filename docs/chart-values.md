@@ -126,7 +126,7 @@ Where the hub's work-order signing key and the site's agent key live. See
 | `engine.hub.database.bundled.size` | quantity | `10Gi` | Bundled DB volume size. |
 | `engine.hub.signing.recoveryPublicKeyRef.name` / `.key` | string | `""` / `recovery.pub` | ConfigMap with the **public** half of the offline recovery key. Required for hub roles. The private half never goes on a cluster. |
 | `engine.hub.freshLogin` | duration | `15m` | How recent a sign-in must be for operator actions and for confirming a cluster. When it's older, the hub sends the person through the identity provider with `max_age` (usually no prompt if they recently signed in there), checks `auth_time`, and forces a login only if the provider didn't re-authenticate or doesn't report when. 1m to 8h. |
-| `engine.hub.displayName` | string | `Public Pool` | The pool's name in the console header and in invitation emails, e.g. `Example Public Pool`. |
+| `engine.hub.displayName` | string | `Public Pool` | The pool's name: the sign at the top of every page, and in invitation emails, e.g. `Example Public Pool`. |
 | `engine.hub.email.enabled` | bool | `false` | Email invitations over SMTP. Off: the operator sends the message shown on the invitation's page. |
 | `engine.hub.email.from` | string | `""` | Sender, e.g. `Example Public Pool <public-pool@example.org>`. Required when enabled. |
 | `engine.hub.email.smtp.host` / `.port` | string / int | `""` / `587` | SMTP server. |
