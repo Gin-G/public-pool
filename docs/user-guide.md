@@ -55,6 +55,13 @@ else first.
 
 **Your settings can follow you.** See [Settings](#settings-in-every-session).
 
+**Machines.** Some sites offer a whole computer, such as a gaming PC running
+Steam. It has one size, `machine`, and one person uses it at a time: if it's
+taken, your launch fails and says so. Your home directory on it is deleted when
+you stop, sign-ins included, but installed games stay for everyone. The site's
+admins control the machine, so sign in to Steam only on one whose owner you
+trust. Stop it when you're done, so the next person can play.
+
 **The network.** Unless the site turned it off, a session can reach the public
 internet. It can't reach the site's own network, except where the site's admin
 opened it.

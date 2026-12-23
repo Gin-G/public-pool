@@ -188,7 +188,8 @@ the order says about it. A console template must fit the site's `console`,
 `allowedRegistries` and `requireDigest`. Sizes, networks and timeouts can only
 be narrower than the chart allows. There is no field for privileged mode,
 host paths, capabilities, UIDs, service accounts, node selection, or raw pod
-specs.
+specs. That holds for machines too (ADR-0041): the order gives only the name of
+one the site's chart defines.
 
 **Why pull instead of an API on every cluster:**
 

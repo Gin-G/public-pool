@@ -103,6 +103,14 @@ subject under My sites so the first operator can be added with helm upgrade. */ 
 {{- end -}}
 
 {{- if include "public-pool.isSite" . -}}
+{{- $taken := list -}}
+{{- range $v.publicPool.sessions.templates }}{{ $taken = append $taken .name }}{{ end -}}
+{{- range $v.publicPool.machines -}}
+{{- if has .name $taken -}}
+{{- fail (printf "publicPool.machines: %q is already the name of a template or machine at this site; pick another" .name) -}}
+{{- end -}}
+{{- $taken = append $taken .name -}}
+{{- end -}}
 {{- if not $v.engine.site.hubURL -}}
 {{- fail "engine.site.hubURL is required when role includes site" -}}
 {{- end -}}

@@ -67,11 +67,15 @@ func (c Caps) ConsoleKinds() []string {
 	if c.Console == nil || !c.Console.Enabled {
 		return nil
 	}
-	if len(c.Console.Kinds) == 0 {
-		return c.Kinds
+	kinds := c.Console.Kinds
+	if len(kinds) == 0 {
+		kinds = c.Kinds
 	}
-	var out []string
-	for _, k := range c.Console.Kinds {
+	out := []string{}
+	for _, k := range kinds {
+		if k == KindMachine { // only the site's chart defines those
+			continue
+		}
 		for _, have := range c.Kinds {
 			if k == have {
 				out = append(out, k)
@@ -139,6 +143,9 @@ func ParseCaps(offer json.RawMessage) Caps {
 	c.Console = o.Console
 	for _, t := range o.Templates {
 		t.Source = SourceSite
+		if t.Size != nil && t.Size.Name == "" {
+			t.Size = nil
+		}
 		if t.Name != "" && t.Kind != "" && imageref.Check(t.Image) == nil {
 			c.Templates = append(c.Templates, t)
 		}

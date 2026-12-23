@@ -471,6 +471,9 @@ publicPool:
     # -- Pod Security Standards level label for session namespaces. Only `restricted` (ADR-0026): the agent's admission fence refuses anything else.
     podSecurityLevel: restricted
 
+  # -- Machines (ADR-0041): workloads this site defines whole, for software that can't run as a session, such as Steam. People launch one like any template, one person at a time. Each runs in the namespace `<system namespace>-machines`. **A machine with `privileged: true` can take over the node it runs on, and so can whoever uses it: offer one only to people you'd trust with that computer.** docs/site-admin-guide.md has a Steam example and lists every key.
+  machines: []
+
   pilotMetrics:
     # -- Record pilot metrics (install→first-session time, sessions, failures).
     enabled: true

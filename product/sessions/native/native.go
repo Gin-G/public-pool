@@ -89,6 +89,9 @@ type SessionTemplate struct {
 	Description string `json:"description,omitempty"`
 	Port        int32  `json:"port,omitempty"`
 	StripPrefix *bool  `json:"stripPrefix,omitempty"`
+	// Size: the one size of a machine (ADR-0041), for the site's offer only;
+	// one in an order is ignored.
+	Size *engineconfig.Flavor `json:"size,omitempty"`
 }
 
 type StopPayload struct {
@@ -182,6 +185,8 @@ type Backend struct {
 	AgentPodLabels     map[string]string // selects the agent pod, for the sessions' NetworkPolicy
 	Sessions           productconfig.Sessions
 	Capacity           engineconfig.Capacity
+	// Machines this site's chart defines (ADR-0041); nil: none.
+	Machines *Machines
 	// Network is where sessions may connect (ADR-0023 §2).
 	Network engineconfig.SessionNetworkPolicy
 	// ClusterAddrs lists this cluster's own addresses (netguard.ClusterAddrs);
@@ -278,6 +283,11 @@ func (b *Backend) OwnTemplates() []SessionTemplate {
 		st, _ := b.own(t.Name)
 		out = append(out, st)
 	}
+	if b.Machines != nil {
+		for _, x := range b.Machines.List {
+			out = append(out, machineTemplate(x))
+		}
+	}
 	return out
 }
 
@@ -306,6 +316,10 @@ func (b *Backend) Offer(ctx context.Context) (json.RawMessage, error) {
 			o.Kinds = append(o.Kinds, name)
 			o.Interfaces = append(o.Interfaces, offerInterface{Name: name, Title: i.Title})
 		}
+	}
+	if b.Machines != nil && len(b.Machines.List) > 0 {
+		o.Kinds = append(o.Kinds, MachineKind)
+		o.Interfaces = append(o.Interfaces, offerInterface{Name: MachineKind, Title: "Machine"})
 	}
 	o.Templates = b.OwnTemplates()
 	o.Console = offerConsole{Enabled: b.Sessions.Console.Enabled, Kinds: b.Sessions.Console.Kinds}
@@ -621,6 +635,15 @@ func (b *Backend) start(ctx context.Context, o api.WorkOrder) api.WorkOrderStatu
 	if st, ok := b.launchGate(ctx); !ok {
 		return st
 	}
+	// One of the site's machines (ADR-0041): the chart defines all of it, so
+	// only its name is read from the order. Whoever uses it must have an
+	// account here, like everyone else.
+	if x, ok := b.Machines.find(p.Template.Name); ok {
+		if _, st := b.whoIs(ctx, o, p); st != nil {
+			return *st
+		}
+		return b.startMachine(ctx, o, p, x)
+	}
 	// What runs is this site's choice (ADR-0034): its own template by that
 	// name, as it wrote it, else a console template within its limits.
 	tpl, iface, own, refused := b.resolve(p.Template)
@@ -683,31 +706,9 @@ func (b *Backend) start(ctx context.Context, o api.WorkOrder) api.WorkOrderStatu
 		return failed("NetworkPolicyError", "%v", err)
 	}
 
-	// Who the session runs as, here: the site's identity map decides.
-	prov, err := b.Identity(ctx)
-	if err != nil {
-		return failed("IdentityUnavailable", "the site's identity map can't be read: %v", err)
-	}
-	// Claims for the identity provider: those the site requires, from the
-	// sign-in the agent verified itself (engine.site.policy.requiredClaims);
-	// else the email the hub sent, as a hint only (it may name the account,
-	// never pick the uid).
-	claims := map[string]string{}
-	for k, v := range o.Claims {
-		claims[k] = v
-	}
-	if _, ok := claims["email"]; !ok && p.Owner.Email != "" {
-		claims["email"] = p.Owner.Email
-	}
-	who, err := prov.Resolve(ctx, identity.PoolIdentity{Sub: o.Owner, Claims: claims})
-	if errors.Is(err, identity.ErrUnmapped) {
-		if err != identity.ErrUnmapped { // the provider said why (e.g. allocate: uid range used up)
-			return failed("Unmapped", "you don't have an account at this site: %v", err)
-		}
-		return failed("Unmapped", "you don't have an account at this site; ask the site admin to add you to its identity map")
-	}
-	if err != nil {
-		return failed("IdentityError", "%v", err)
+	who, refused := b.whoIs(ctx, o, p)
+	if refused != nil {
+		return *refused
 	}
 
 	ns, err := b.ensureNamespace(ctx, b.Namespace(who.Username, o.Owner), o.Owner, who, p.Owner.Email, policy)
@@ -773,14 +774,52 @@ func (b *Backend) start(ctx context.Context, o api.WorkOrder) api.WorkOrderStatu
 	if imageref.Canonical(templateImage) != imageref.Canonical(img) {
 		d["templateImage"] = templateImage // the site ran its own pinned version (ADR-0032)
 	}
-	detail, _ := json.Marshal(d)
-	return api.WorkOrderStatus{State: "running", Message: title + " is ready", Detail: detail, StripPrefix: iface.StripPrefix}
+	return api.WorkOrderStatus{State: "running", Message: title + " is ready", Detail: detail(d), StripPrefix: iface.StripPrefix}
+}
+
+// whoIs is who the session runs as, here: the site's identity map decides.
+func (b *Backend) whoIs(ctx context.Context, o api.WorkOrder, p SessionPayload) (who identity.SiteIdentity, refused *api.WorkOrderStatus) {
+	prov, err := b.Identity(ctx)
+	if err != nil {
+		return who, refusal("IdentityUnavailable", "the site's identity map can't be read: %v", err)
+	}
+	// Claims for the identity provider: those the site requires, from the
+	// sign-in the agent verified itself (engine.site.policy.requiredClaims);
+	// else the email the hub sent, as a hint only (it may name the account,
+	// never pick the uid).
+	claims := map[string]string{}
+	for k, v := range o.Claims {
+		claims[k] = v
+	}
+	if _, ok := claims["email"]; !ok && p.Owner.Email != "" {
+		claims["email"] = p.Owner.Email
+	}
+	who, err = prov.Resolve(ctx, identity.PoolIdentity{Sub: o.Owner, Claims: claims})
+	if errors.Is(err, identity.ErrUnmapped) {
+		if err != identity.ErrUnmapped { // the provider said why (e.g. allocate: uid range used up)
+			return who, refusal("Unmapped", "you don't have an account at this site: %v", err)
+		}
+		return who, refusal("Unmapped", "you don't have an account at this site; ask the site admin to add you to its identity map")
+	}
+	if err != nil {
+		return who, refusal("IdentityError", "%v", err)
+	}
+	return who, nil
+}
+
+// detail is a running session's status detail.
+func detail(d map[string]string) json.RawMessage {
+	j, _ := json.Marshal(d)
+	return j
 }
 
 func (b *Backend) stop(ctx context.Context, o api.WorkOrder) api.WorkOrderStatus {
 	var p StopPayload
 	if err := json.Unmarshal(o.Payload, &p); err != nil || p.RouteID == "" {
 		return failed("BadPayload", "the stop order names no session")
+	}
+	if err := b.stopMachine(ctx, o.Owner, p.RouteID); err != nil {
+		return failed("StopError", "%v", err)
 	}
 	// Only in the owner's own namespaces: the ones labelled with their owner
 	// id, and the one from before namespaces were named after people.
@@ -827,7 +866,10 @@ func (b *Backend) Resolve(ctx context.Context, route string) (string, error) {
 	if ok {
 		return addr, nil
 	}
-	// After an agent restart: look through the session namespaces.
+	// After an agent restart: the machines' claims, then the session namespaces.
+	if addr, ok := b.Machines.resolve(ctx, route); ok {
+		return addr, nil
+	}
 	nss, err := b.Kube.CoreV1().Namespaces().List(ctx, metav1.ListOptions{LabelSelector: "public-pool.io/sessions=true"})
 	if err != nil {
 		return "", err
@@ -1161,35 +1203,9 @@ func (b *Backend) waitReady(ctx context.Context, ns, name string) api.WorkOrderS
 	for time.Now().Before(deadline) {
 		p, err := b.Kube.CoreV1().Pods(ns).Get(ctx, name, metav1.GetOptions{})
 		if err == nil {
-			for _, c := range p.Status.Conditions {
-				if c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue {
-					return api.WorkOrderStatus{}
-				}
-			}
-			// TODO(verify): the kubelet's exact admission reason; it names the field.
-			if strings.Contains(p.Status.Reason, "SupplementalGroupsPolicy") {
-				return failed("SupplementalGroupsPolicyNotSupported", "the node's container runtime can't keep the session to its site groups only (supplementalGroupsPolicy: Strict); the site needs containerd 2.0+ or CRI-O 1.31+: %s", p.Status.Message)
-			}
-			if p.Status.Phase == corev1.PodFailed || p.Status.Phase == corev1.PodSucceeded {
-				return failed("SessionExited", "the session exited (%s) %s", p.Status.Phase, p.Status.Reason)
-			}
-			// The init container runs the session's own image, so an image that
-			// can't be pulled or started shows up there first.
-			for _, cs := range p.Status.InitContainerStatuses {
-				if st := cannotStart(cs); st.State != "" {
-					return st
-				}
-				if t := cs.State.Terminated; t != nil && t.ExitCode != 0 {
-					return failed("SessionExited", "setting up the session failed (%s, exit code %d) %s", t.Reason, t.ExitCode, t.Message)
-				}
-			}
-			for _, cs := range p.Status.ContainerStatuses {
-				if st := cannotStart(cs); st.State != "" {
-					return st
-				}
-				if t := cs.State.Terminated; t != nil {
-					return failed("SessionExited", "the session exited: %s %s", t.Reason, t.Message)
-				}
+			ready, st := podState(p)
+			if ready || st.State != "" {
+				return st
 			}
 		}
 		select {
@@ -1199,6 +1215,41 @@ func (b *Backend) waitReady(ctx context.Context, ns, name string) api.WorkOrderS
 		}
 	}
 	return failed("StartTimeout", "the session didn't become ready within %s", timeout)
+}
+
+// podState says whether a pod is ready, or why it never will be.
+func podState(p *corev1.Pod) (ready bool, st api.WorkOrderStatus) {
+	for _, c := range p.Status.Conditions {
+		if c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue {
+			return true, api.WorkOrderStatus{}
+		}
+	}
+	// TODO(verify): the kubelet's exact admission reason; it names the field.
+	if strings.Contains(p.Status.Reason, "SupplementalGroupsPolicy") {
+		return false, failed("SupplementalGroupsPolicyNotSupported", "the node's container runtime can't keep the session to its site groups only (supplementalGroupsPolicy: Strict); the site needs containerd 2.0+ or CRI-O 1.31+: %s", p.Status.Message)
+	}
+	if p.Status.Phase == corev1.PodFailed || p.Status.Phase == corev1.PodSucceeded {
+		return false, failed("SessionExited", "the session exited (%s) %s", p.Status.Phase, p.Status.Reason)
+	}
+	// The init container runs the session's own image, so an image that
+	// can't be pulled or started shows up there first.
+	for _, cs := range p.Status.InitContainerStatuses {
+		if st := cannotStart(cs); st.State != "" {
+			return false, st
+		}
+		if t := cs.State.Terminated; t != nil && t.ExitCode != 0 {
+			return false, failed("SessionExited", "setting up the session failed (%s, exit code %d) %s", t.Reason, t.ExitCode, t.Message)
+		}
+	}
+	for _, cs := range p.Status.ContainerStatuses {
+		if st := cannotStart(cs); st.State != "" {
+			return false, st
+		}
+		if t := cs.State.Terminated; t != nil {
+			return false, failed("SessionExited", "the session exited: %s %s", t.Reason, t.Message)
+		}
+	}
+	return false, api.WorkOrderStatus{}
 }
 
 // cannotStart is a failed status when a container waits for something that
@@ -1269,7 +1320,11 @@ func (b *Backend) Reap(ctx context.Context) ([]api.EndedSession, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []api.EndedSession
+	out, err := b.reapMachines(ctx, now, started)
+	if err != nil && b.Log != nil {
+		// The other sessions' limits still count.
+		b.Log.Warn("checking the machines' time limits", "err", err)
+	}
 	for _, ns := range nss.Items {
 		pods, err := b.Kube.CoreV1().Pods(ns.Name).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/component=session"})
 		if err != nil {
@@ -1344,9 +1399,13 @@ func (b *Backend) remove(ctx context.Context, ns, route string) error {
 			return err
 		}
 	}
+	b.forget(route)
+	return nil
+}
+
+func (b *Backend) forget(route string) {
 	b.mu.Lock()
 	delete(b.routes, route)
 	delete(b.active, route)
 	b.mu.Unlock()
-	return nil
 }

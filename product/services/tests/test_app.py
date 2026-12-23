@@ -925,3 +925,26 @@ def test_only_approved_apps(env, monkeypatch):
     approved["launchApps"] = {"site-a": {}}
     assert "Nothing approved for you yet" in client.get("/app/").text
     assert "approved for you yet" in client.get("/app/sites/site-a").text
+
+
+def test_machine_shows_its_own_size(env):
+    """A machine's size comes with its template, not the site's (ADR-0041)."""
+    hub, client = env
+    hub.offers[0]["templates"].append(
+        {
+            "name": "steam",
+            "kind": "machine",
+            "title": "Steam",
+            "sizes": ["machine"],
+            "size": {
+                "name": "machine",
+                "cpu": "6",
+                "memory": "12Gi",
+                "gpu": {"count": 1, "resourceName": "nvidia.com/gpu"},
+            },
+        }
+    )
+    as_user(client, "max-cookie")
+    page = client.get("/app/apps/steam").text
+    assert "site-a/machine" in page
+    assert "6 CPU, 12Gi, 1 GPU" in page

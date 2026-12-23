@@ -24,6 +24,12 @@ A site runs the kinds listed in `publicPool.sessions.interfaces`:
 | `jupyterlab` | JupyterLab |
 | `web` | Any image that serves HTTP on the port its template names |
 
+A site may also offer **machines** (`publicPool.machines`, kind `machine`,
+[ADR-0041](adr/0041-machines.md)), which aren't session pods: the chart defines
+each one whole, privileges included, and the agent switches it on for one
+person at a time. The rest of this page is about sessions; a machine shares
+their approvals, tunnel, sign-in, idle timeout and longest run.
+
 Every image, `web` included, must work as an arbitrary non-root uid and hold
 `/bin/sh` and `awk`: the init container runs them from the session's own image
 to write the person's user and group names. Distroless images don't work.

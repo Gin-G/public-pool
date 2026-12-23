@@ -180,6 +180,11 @@ func runJoin(args []string, stderr io.Writer, keepRunning bool) int {
 		}()
 		defer srv.Close()
 	}
+	// Machines nobody is using stay off, also while the site waits to join (ADR-0041).
+	machines := &native.Machines{Kube: kube, Namespace: pv.PublicPool.MachinesNamespace, List: pv.PublicPool.Machines, Log: log}
+	if keepRunning {
+		go machines.Watch(ctx)
+	}
 	log.Info("public-pool-agent "+name, "version", version, "cluster", target, "site", site, "hub", hubURL, "namespace", ns)
 	res, err := enroll.Run(ctx, enroll.Options{
 		Signer: signer,
@@ -216,7 +221,7 @@ func runJoin(args []string, stderr io.Writer, keepRunning bool) int {
 	backend := &native.Backend{
 		Kube: kube, SystemNamespace: ns, SessionPrefix: ev.Namespaces.SessionPrefix,
 		SessionClusterRole: ev.Runtime.SessionClusterRole, AgentSA: ev.Runtime.AgentServiceAccount,
-		AgentPodLabels: ev.Runtime.AgentPodLabels, Sessions: pv.PublicPool.Sessions, Capacity: ev.Engine.Site.Capacity,
+		AgentPodLabels: ev.Runtime.AgentPodLabels, Sessions: pv.PublicPool.Sessions, Machines: machines, Capacity: ev.Engine.Site.Capacity,
 		Network:      ev.Platform.NetworkPolicy.Sessions,
 		ClusterAddrs: func(ctx context.Context) []netip.Addr { return netguard.ClusterAddrs(ctx, kube) },
 		Identity: func(ctx context.Context) (identity.Provider, error) {

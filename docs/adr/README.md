@@ -53,3 +53,4 @@ read `pp` or `PP_`.
 | [0038](0038-hub-replicas.md) | Running more than one hub replica | Accepted |
 | [0039](0039-settings-files.md) | Settings files that follow a person to every site | Accepted |
 | [0040](0040-one-repository.md) | One public repository | Accepted |
+| [0041](0041-machines.md) | Machines: privileged workloads a site defines and the agent only switches | Accepted |

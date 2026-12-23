@@ -31,6 +31,8 @@ Pick groups by what changed:
 that applies:
 
 - session pods or the admission fence: `deploy/k3s-local/fence.sh` (needs Go);
+- machines (`product/sessions/native/machines.go`, `templates/site/machines.yaml`):
+  `deploy/k3s-local/machines.sh`;
 - the hub's DNS records: `deploy/k3s-local/dns-fence.sh`;
 - user-visible flows: the `local-pool` skill.
 

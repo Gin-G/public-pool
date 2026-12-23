@@ -9,6 +9,8 @@ The fence (a ValidatingAdmissionPolicy) allows exactly what the agent creates,
 so a stolen agent token can do no more (ADR-0028 §2). If the two drift, either
 every launch is refused or the fence has a hole. They change together.
 
+Something that needs privileges isn't a session pod: see machines (ADR-0041).
+
 1. Read `product/sessions/native/native.go` (`pod`, `ensureNamespace`,
    `networkPolicy`), `charts/public-pool/templates/site/admission-policy.yaml`,
    and the invariants in `AGENTS.md`.

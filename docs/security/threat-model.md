@@ -265,10 +265,24 @@ Verified by `PF-RBAC`, which reports `LeastPrivilege` only when the required rig
 
 Residual risk: a stolen agent token can still start session-shaped pods (an allowed image, as a mapped UID, emptyDir only) in session namespaces, and delete sessions. **(design)** Home mounts will widen what a mapped UID reaches; the fence must be widened for them in the same release, and no further.
 
+### T-13 A machine is taken over (ADR-0041)
+
+*Only at sites that list one in `publicPool.machines`; none do by default.*
+A privileged container is not a security boundary.
+
+| Goal | Mitigations |
+|---|---|
+| Take over the node a machine runs on, and from there whatever that node can reach (its other pods, their Secrets, the site's network) | **None that hold** with `privileged: true`: the person has root in a container that can control its node. The site's admins decide who gets it, approving each person for that template. The guides say to offer it only to people you'd trust with the computer, and to give it a node that runs nothing else. |
+| Turn the agent, or its stolen token, into privileged code | The agent can't create or change a machine. In the machines' namespace it may only scale the StatefulSets the chart names, write their claims, and read pods. Its fence still refuses it any pod outside session namespaces, and any privileged one inside. Verified by `deploy/k3s-local/machines.sh`. A stolen token can switch machines on and off and say who has one. |
+| Have the hub run something of its own on a machine | An order gives a template's name; the site's chart defines the rest. A console template can't be a machine. A hub that is itself compromised can still launch one for anyone whose sign-in it holds, as with sessions (T-1). |
+| Read the last person's desktop or Steam sign-in | A machine is one person's at a time, and the next gets a new pod with an empty home, never the old one: the launch waits for it to go. Someone who took over the machine could have left something behind on its node or in its shared storage. |
+| Tamper with what others run | **Not prevented:** a machine's `storage` (installed games) is writable by everyone who uses it. |
+| Keep a machine for good | The session's idle timeout and longest run, enforced by the agent. Unlike a session's, Kubernetes doesn't enforce the longest run: while the agent is down, a machine stays on. |
+
 ## 5. Security defaults (non-negotiable for v1)
 
 - Default-deny API authorization.
-- Session pods: non-root, no SA token, Pod Security `restricted`.
+- Session pods: non-root, no SA token, Pod Security `restricted`. Machines (ADR-0041) are the exception, and off unless a site defines one.
 - NetworkPolicy on and verified, or the site is `Degraded` and runs no sessions (ADR-0026).
 - Work orders = intent; pod specs rendered from site templates.
 - Mount details and POSIX identities never leave the site.

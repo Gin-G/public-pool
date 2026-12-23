@@ -68,9 +68,11 @@ func TestLaunchCarriesTimeouts(t *testing.T) {
 	if _, err := en.Approve(ctx, "op", q.ID, ""); err != nil {
 		t.Fatal(err)
 	}
-	offer, _ := json.Marshal(map[string]any{"phase": "Ready", "kinds": []string{"terminal", "web"},
-		"templates": []map[string]any{{"name": "terminal", "kind": "terminal", "title": "Terminal", "image": "docker.io/tsl0922/ttyd:1.7.8"}},
-		"console":   map[string]any{"enabled": true}, "allowedRegistries": []string{"*"},
+	offer, _ := json.Marshal(map[string]any{"phase": "Ready", "kinds": []string{"terminal", "web", "machine"},
+		"templates": []map[string]any{{"name": "terminal", "kind": "terminal", "title": "Terminal", "image": "docker.io/tsl0922/ttyd:1.7.8"},
+			{"name": "steam", "kind": "machine", "title": "Steam", "image": "docker.io/x/steam:1",
+				"size": map[string]any{"name": "machine", "cpu": "6", "memory": "12Gi", "gpu": map[string]any{"count": 1, "resourceName": "nvidia.com/gpu"}}}},
+		"console": map[string]any{"enabled": true}, "allowedRegistries": []string{"*"},
 		"flavors":     []map[string]string{{"name": "small", "cpu": "1", "memory": "1Gi"}},
 		"timeoutCaps": map[string]int64{"maxLifetimeSeconds": 3600}})
 	if err := orders.PublishOffer(ctx, "site-a", offer); err != nil {
@@ -176,6 +178,38 @@ func TestLaunchCarriesTimeouts(t *testing.T) {
 	if err := json.Unmarshal(o.Payload, &web); err != nil || web.Template.Kind != "web" || web.Template.Port != 3000 ||
 		web.Template.StripPrefix == nil || *web.Template.StripPrefix || web.Template.Image != "ghcr.io/lab/app:1" {
 		t.Fatalf("web payload: %s %v", o.Payload, err)
+	}
+
+	// ADR-0041: a machine's order counts what its site gave it, for limits.
+	if _, err := st.Pool.Exec(ctx, "UPDATE engine.work_orders SET state = 'stopped' WHERE owner_sub = 'adm'"); err != nil {
+		t.Fatal(err) // room under the two-session limit
+	}
+	one := 1 // GPUs are off for everyone until an admin raises the limit (ADR-0022)
+	if err := quotas.Set(ctx, "adm", limits.ScopeSite, "site-a", "", limits.Limits{MaxGPUs: &one}); err != nil {
+		t.Fatal(err)
+	}
+	body, _ = json.Marshal(map[string]string{"site": "site-a", "type": workorders.TypeSession, "cookie": "adm-cookie", "template": "steam"})
+	req, _ = http.NewRequest("POST", srv.URL+"/internal/v1/work-orders", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer sa")
+	resp3, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp3.Body.Close()
+	b, _ = io.ReadAll(resp3.Body)
+	if resp3.StatusCode != http.StatusCreated {
+		t.Fatalf("launch steam: %d %s", resp3.StatusCode, b)
+	}
+	_ = json.Unmarshal(b, &created)
+	o, _ = orders.Get(ctx, created.ID)
+	var machine struct {
+		Flavor    string           `json:"flavor"`
+		Size      json.RawMessage  `json:"size"`
+		Resources limits.Resources `json:"resources"`
+	}
+	if err := json.Unmarshal(o.Payload, &machine); err != nil || machine.Flavor != "machine" || machine.Size != nil ||
+		machine.Resources != (limits.Resources{CPU: "6", Memory: "12Gi", GPUs: 1}) {
+		t.Fatalf("machine payload: %s %v", o.Payload, err)
 	}
 
 	// ADR-0037: a site user launches only what a site admin approved.

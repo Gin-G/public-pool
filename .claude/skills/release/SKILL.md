@@ -14,7 +14,7 @@ before the tag.
    `origin/main`.
 2. **CI is green** on this commit: `gh run list --commit "$(git rev-parse HEAD)"`.
 3. **What CI doesn't run:** `deploy/k3s-local/fence.sh`,
-   `deploy/k3s-local/dns-fence.sh` and `deploy/kind-local/e2e.sh`. Run them or
+   `deploy/k3s-local/machines.sh`, `deploy/k3s-local/dns-fence.sh` and `deploy/kind-local/e2e.sh`. Run them or
    list them as not run.
 4. **Docs:** "Implementation status vs. docs" in `AGENTS.md` is true, and
    `docs/roadmap.md` "Before the first release" has nothing left that blocks.

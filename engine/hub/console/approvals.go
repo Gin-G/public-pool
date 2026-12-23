@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	engineconfig "github.com/Gin-G/public-pool/engine/config"
 	"github.com/Gin-G/public-pool/engine/hub/access"
 	"github.com/Gin-G/public-pool/engine/hub/templates"
 )
@@ -45,6 +46,9 @@ func newApprovalGrid(list []access.Approval, ts []templates.SiteTemplate, sizes 
 	}
 	rows := []row{{name: access.Any, title: "Every app, also ones added later"}}
 	for _, t := range ts {
+		if t.Size != nil && !slices.Contains(g.Sizes, t.Size.Name) {
+			g.Sizes = append(g.Sizes, t.Size.Name)
+		}
 		if !slices.ContainsFunc(rows, func(r row) bool { return r.name == t.Name }) {
 			rows = append(rows, row{t.Name, t.Title, t.Sizes})
 		}
@@ -127,7 +131,11 @@ func (c *Console) offered(ctx context.Context) ([]askSite, error) {
 		for _, t := range ts {
 			for _, z := range t.Sizes {
 				label := t.Title + ", " + z
-				for _, f := range sizes {
+				of := sizes
+				if t.Size != nil {
+					of = []engineconfig.Flavor{*t.Size}
+				}
+				for _, f := range of {
 					if f.Name == z {
 						label += " (" + f.CPU + " CPU, " + f.Memory + ")"
 					}
